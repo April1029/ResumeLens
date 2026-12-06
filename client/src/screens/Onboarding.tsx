@@ -3,7 +3,8 @@ import { useStore } from '../state/store';
 import { DETAIL_QUESTIONS, RESUME_TEXT } from '../data/demo';
 import { PARSE_LOG } from '../data/logs';
 import { LiveLog } from '../components/LiveLog';
-import { Button, Card, Chip } from '../components/ui';
+import { Intro } from './Intro';
+import { Button, Card, Chip, Logo } from '../components/ui';
 import type { Fact, FactCategory } from '../types';
 
 const STEPS = ['Upload', 'Review facts', 'Add detail', 'Job posting'];
@@ -30,12 +31,13 @@ function Stepper({ current }: { current: number }) {
 
 export function Onboarding() {
   const { state } = useStore();
+  if (state.step === 'intro') return <Intro />;
   const idx = { welcome: 0, parsing: 0, review: 1, detail: 2 }[state.step];
   return (
     <div className="min-h-full px-4 py-10">
       <div className="mx-auto max-w-3xl">
         <div className="mb-6 text-center">
-          <span className="inline-block -rotate-2 rounded-xl border-2 border-ink bg-accent px-4 py-1.5 font-display text-2xl">ResumeLens</span>
+          <Logo />
         </div>
         <Stepper current={idx} />
         {state.step === 'welcome' && <Welcome />}

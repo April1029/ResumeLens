@@ -53,6 +53,7 @@ Key findings:
 ## The Prototype
 The prototype follows the concept and adds what we learned while building it:
 
+- **Landing.** Opens on the lens metaphor: a lens glides over a blurred resume, brings true phrases into focus, and settles into the logo (press Esc or "Skip intro" to skip). Then a one-screen intro before setup: a short scripted mini-demo (a requirement matched to a resume line, an evidence-linked edit you accept, a gap left as a gap) sets expectations before anyone uploads anything. Respects reduced-motion settings.
 - **Fact bank (Profile).** Upload a resume once; it's parsed into facts (courses, roles, projects, skills) you can confirm and add to. Every suggestion has to cite a fact, so the tool can also suggest real experience that isn't on your resume yet.
 - **Job posting.** Paste a link or the posting text into one box. Links from readable job boards are read automatically; sites that block reading (like LinkedIn) fall back to pasting in place, and the link is still saved. You check the extracted requirements (switch required / nice-to-have, remove misreads) before anything is compared.
 - **Tailor workspace.** Your resume on the left; the **evidence map** on the right. Each requirement is marked *On resume*, *Could be clearer*, *In your bank*, or *No evidence yet*, and opens into its suggestion card.

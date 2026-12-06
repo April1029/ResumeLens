@@ -3,7 +3,7 @@ import type { AppStatus, Application, Decision, Fact, LearningItem, Session, Sug
 import { ALL_DETAIL_FACTS, BACKEND_VERSION, MASTER_DOC, PARSED_FACTS, PAST_APPLICATIONS } from '../data/demo';
 
 export type View = 'profile' | 'tailor' | 'applications';
-export type OnboardingStep = 'welcome' | 'parsing' | 'review' | 'detail';
+export type OnboardingStep = 'intro' | 'welcome' | 'parsing' | 'review' | 'detail';
 
 export interface State {
   stage: 'onboarding' | 'app';
@@ -25,7 +25,7 @@ const masterVersion = (): Version => ({ id: 'v-master', name: 'Master', kind: 'm
 
 export const initialState: State = {
   stage: 'onboarding',
-  step: 'welcome',
+  step: 'intro',
   view: 'profile',
   facts: [],
   versions: [],
