@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useRef, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
 import type { EvidenceState } from '../types';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'flag';
@@ -115,4 +115,83 @@ export function Modal({ title, onClose, children, wide = false }: { title: strin
 
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <div className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-600">{children}</div>;
+}
+
+/**
+ * The lens glyph. Geometry is proportional to `size`, so the landing animation can grow/shrink
+ * the same markup and land exactly on the logo. `handle` / `fill` fade the handle and glass tint (0–1).
+ */
+export function LensMark({
+  size,
+  handle = 1,
+  fill = 1,
+  className = '',
+  style,
+  innerRef,
+}: {
+  size: number;
+  handle?: number;
+  fill?: number;
+  className?: string;
+  style?: CSSProperties;
+  innerRef?: Ref<HTMLSpanElement>;
+}) {
+  const ring = Math.max(2, Math.round(size / 14));
+  return (
+    <span ref={innerRef} aria-hidden className={`relative inline-block shrink-0 ${className}`} style={{ width: size, height: size, ...style }}>
+      <span
+        className="absolute"
+        style={{
+          left: '80%',
+          top: '80%',
+          width: '46%',
+          height: Math.max(3, ring * 1.6),
+          background: '#1E1B2B',
+          borderRadius: 9999,
+          transform: 'translateY(-50%) rotate(45deg)',
+          transformOrigin: 'left center',
+          opacity: handle,
+        }}
+      />
+      <span className="absolute inset-0 rounded-full" style={{ border: `${ring}px solid #1E1B2B`, borderRadius: 9999 }}>
+        <span className="absolute inset-0 rounded-full bg-accent" style={{ opacity: fill * 0.55, borderRadius: 9999 }} />
+        <span
+          className="absolute rounded-full bg-paper"
+          style={{ left: '20%', top: '18%', width: '26%', height: '14%', transform: 'rotate(-30deg)', opacity: 0.9 * fill, borderRadius: 9999 }}
+        />
+      </span>
+    </span>
+  );
+}
+
+export function Logo({
+  size = 'lg',
+  iconRef,
+  wordmarkClassName = '',
+  ripple = false,
+}: {
+  size?: 'lg' | 'sm';
+  iconRef?: Ref<HTMLSpanElement>;
+  wordmarkClassName?: string;
+  /** One expanding ring from the lens, e.g. when the landing animation lands on it. */
+  ripple?: boolean;
+}) {
+  const lg = size === 'lg';
+  return (
+    <span className={`inline-flex items-center ${lg ? 'gap-3' : 'gap-2'}`}>
+      <span className="relative inline-flex">
+        {ripple && (
+          <span aria-hidden className="pointer-events-none absolute inset-0 motion-safe:animate-ripple" style={{ border: '2px solid #7C5CFA', borderRadius: 9999 }} />
+        )}
+        <LensMark size={lg ? 40 : 24} innerRef={iconRef} />
+      </span>
+      <span
+        className={`inline-block border-2 border-ink bg-accent font-display ${
+          lg ? '-rotate-2 rounded-xl px-4 py-1.5 text-2xl' : 'rounded-lg px-2.5 py-0.5 text-base tracking-tight'
+        } ${wordmarkClassName}`}
+      >
+        ResumeLens
+      </span>
+    </span>
+  );
 }

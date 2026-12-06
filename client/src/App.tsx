@@ -4,6 +4,7 @@ import { Profile } from './screens/Profile';
 import { Tailor } from './screens/tailor/Tailor';
 import { Applications } from './screens/Applications';
 import { Toast } from './components/Toast';
+import { Logo } from './components/ui';
 
 const TABS: { id: View; label: string }[] = [
   { id: 'profile', label: 'Profile' },
@@ -23,7 +24,7 @@ function Shell() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-5 border-b-2 border-ink bg-paper px-4 py-2.5">
-        <span className="rounded-lg border-2 border-ink bg-accent px-2.5 py-0.5 font-display text-base tracking-tight">ResumeLens</span>
+        <Logo size="sm" />
         <nav aria-label="Main" className="flex gap-2">
           {TABS.map((t) => (
             <button

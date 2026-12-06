@@ -66,6 +66,14 @@ export default {
       },
       keyframes: {
         logIn: { from: { opacity: '0', transform: 'translateY(4px)' }, to: { opacity: '1', transform: 'translateY(0)' } },
+        rise: { from: { opacity: '0', transform: 'translateY(8px)' }, to: { opacity: '1', transform: 'translateY(0)' } },
+        pop: { '0%': { opacity: '0', transform: 'scale(0.6)' }, '60%': { opacity: '1', transform: 'scale(1.1)' }, '100%': { opacity: '1', transform: 'scale(1)' } },
+        ripple: { from: { opacity: '0.7', transform: 'scale(1)' }, to: { opacity: '0', transform: 'scale(2.8)' } },
+      },
+      animation: {
+        rise: 'rise 500ms ease-out both',
+        pop: 'pop 420ms cubic-bezier(.2,.8,.3,1.2) both',
+        ripple: 'ripple 900ms cubic-bezier(.2,.7,.3,1) both',
       },
       boxShadow: {
         brut: `4px 4px 0 0 ${ink}`,
