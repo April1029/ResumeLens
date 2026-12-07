@@ -1,0 +1,154 @@
+// The five endpoints from docs/api-contract.md as plain async functions. The backend only calls these.
+import type { Fact, Requirement, ResumeDoc, Suggestion } from '../../client/src/types';
+import { generateJson } from './llm';
+import * as P from './prompts';
+import * as S from './schemas';
+import type { AnalyzeResult, ClaimWarning } from './schemas';
+import { LIMITS, checkClaims, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
+
+export class InputError extends Error {
+  readonly code = 'invalid_input';
+  readonly retryable = false;
+}
+const MAX_TEXT = 30_000;
+const needText = (t: string | undefined, what: string) => {
+  if (!t?.trim()) throw new InputError(`${what} is empty.`);
+  if (t.length > MAX_TEXT) throw new InputError(`${what} is over ${MAX_TEXT} characters.`);
+};
+
+/** Compact doc view for prompts: ids and text only (rule 6: minimal data to the provider). */
+const docForPrompt = (doc: ResumeDoc) =>
+  doc.sections.map((s) => ({ section: s.title, entries: s.entries.map((e) => ({ id: e.id, title: e.title, meta: e.meta, bullets: e.bullets.map((b) => ({ id: b.id, text: b.text })) })) }));
+const factsForPrompt = (facts: Fact[]) => facts.map(({ id, title, details, parentId, origin }) => ({ id, title, details, parentId, origin }));
+
+// ---------- 1. parse-resume ----------
+export async function parseResume(input: { resumeText: string }): Promise<{ facts: Fact[]; doc: ResumeDoc; warnings: string[] }> {
+  needText(input.resumeText, 'Resume text');
+  const out = await generateJson({ name: 'parse_resume', system: P.PARSE_RESUME_SYSTEM, user: `RESUME TEXT:\n${input.resumeText}`, schema: S.ParseResumeOutput, tier: 'fast', maxTokens: 12000 });
+  const facts: Fact[] = out.facts.map((f) => ({ ...f, origin: 'resume' }));
+  const ids = new Set(facts.map((f) => f.id));
+  const warnings = [...out.warnings];
+  const source = norm(input.resumeText);
+  for (const s of out.doc.sections) for (const e of s.entries) {
+    if (e.factId && !ids.has(e.factId)) { warnings.push(`Entry "${e.title}" cites an unknown fact; link removed.`); e.factId = undefined; }
+    for (const b of e.bullets) {
+      if (b.factId && !ids.has(b.factId)) b.factId = undefined;
+      if (!source.includes(norm(b.text))) warnings.push(`A line was not copied exactly from your resume: "${b.text.slice(0, 60)}"`);
+    }
+  }
+  return { facts, doc: out.doc, warnings };
+}
+
+// ---------- 2. analyze-posting ----------
+export async function analyzePosting(input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc }): Promise<AnalyzeResult> {
+  needText(input.postingText, 'Job posting');
+  if (!input.facts.length) throw new InputError('The fact bank is empty.');
+  const user = [
+    `COMPANY: ${input.company ?? '(extract from posting)'}`,
+    `ROLE: ${input.role ?? '(extract from posting)'}`,
+    `JOB POSTING:\n${input.postingText}`,
+    `FACT BANK (cite these ids):\n${JSON.stringify(factsForPrompt(input.facts))}`,
+    `RESUME (use these ids in op):\n${JSON.stringify(docForPrompt(input.doc))}`,
+  ].join('\n\n');
+  const out = await generateJson({ name: 'analyze_posting', system: P.ANALYZE_SYSTEM, user, schema: S.AnalyzeOutput, maxTokens: 16000 });
+
+  const notes: string[] = [];
+  const modelReqs = out.requirements.slice(0, LIMITS.requirements);
+  const reqIds = new Set(modelReqs.map((r) => r.id));
+  const suggestions: Suggestion[] = [];
+  const takenIds = new Set<string>();
+  for (const raw of out.suggestions.slice(0, LIMITS.suggestions)) {
+    if (takenIds.has(raw.id)) { notes.push(`${raw.id}: duplicate id, dropped`); continue; }
+    const r = sanitizeSuggestion(raw, { facts: input.facts, doc: input.doc, reqIds });
+    if (!r.ok) { notes.push(`dropped ${r.reason}`); continue; }
+    takenIds.add(raw.id);
+    suggestions.push(r.suggestion);
+    notes.push(...r.notes);
+  }
+  const { reqs, notes: reqNotes } = toRequirements(modelReqs, suggestions, input.facts);
+  notes.push(...reqNotes);
+  const { gaps, trims } = sanitizeGapsAndTrims(out.gaps, out.trims, reqs, input.doc);
+  for (const r of reqs) if ((r.base === 'bank' || r.base === 'none') && !gaps.some((g) => g.reqId === r.id)) notes.push(`${r.id}: missing gap entry`);
+  return { company: input.company || out.company, role: input.role || out.role, requirements: reqs, suggestions, gaps, trims, notes };
+}
+
+// ---------- 3. chat ----------
+export interface ChatResult { reply: string; newFact: Fact | null; suggestion: Suggestion | null; requirementUpdate: { reqId: string; base: Requirement['base']; evidence: string[] } | null; notes: string[] }
+export async function chat(input: { requirement: Requirement; message: string; history: { role: 'assistant' | 'user'; text: string }[]; facts: Fact[]; doc: ResumeDoc; existingSuggestionIds: string[] }): Promise<ChatResult> {
+  needText(input.message, 'Message');
+  const user = [
+    `REQUIREMENT: ${JSON.stringify({ id: input.requirement.id, text: input.requirement.text, base: input.requirement.base })}`,
+    `FACT BANK:\n${JSON.stringify(factsForPrompt(input.facts))}`,
+    `RESUME:\n${JSON.stringify(docForPrompt(input.doc))}`,
+    `CONVERSATION:\n${input.history.map((m) => `${m.role}: ${m.text}`).join('\n')}\nuser: ${input.message}`,
+  ].join('\n\n');
+  const out = await generateJson({ name: 'chat_turn', system: P.CHAT_SYSTEM, user, schema: S.ChatOutput, maxTokens: 3000 });
+  const notes: string[] = [];
+  const taken = input.facts.map((f) => f.id);
+  let newFact: Fact | null = null;
+  const remap = new Map<string, string>();
+  if (out.newFact) {
+    const parent = out.newFact.parentId && taken.includes(out.newFact.parentId) ? out.newFact.parentId : undefined;
+    const id = parent ? nextChildId(parent, taken) : nextId(taken, 'U');
+    remap.set(out.newFact.id, id);
+    newFact = { ...out.newFact, id, parentId: parent, origin: 'user' };
+  }
+  const allFacts = newFact ? [...input.facts, newFact] : input.facts;
+  let suggestion: Suggestion | null = null;
+  if (out.suggestion) {
+    const sg = { ...out.suggestion, id: nextId(input.existingSuggestionIds, 'S-'), sources: out.suggestion.sources.map((s) => remap.get(s) ?? s), reqIds: [input.requirement.id], fromBank: true };
+    const r = sanitizeSuggestion(sg, { facts: allFacts, doc: input.doc, reqIds: new Set([input.requirement.id]) });
+    if (r.ok) { suggestion = r.suggestion; notes.push(...r.notes); } else notes.push(`dropped ${r.reason}`);
+  }
+  const factIds = new Set(allFacts.map((f) => f.id));
+  const ru = out.requirementUpdate && suggestion
+    ? { ...out.requirementUpdate, reqId: input.requirement.id, evidence: out.requirementUpdate.evidence.map((e) => remap.get(e) ?? e).filter((e) => factIds.has(e)) }
+    : null;
+  if (out.newFact && !suggestion) notes.push('fact saved without a valid suggestion');
+  return { reply: out.reply, newFact, suggestion, requirementUpdate: ru && ru.evidence.length ? ru : null, notes };
+}
+
+// ---------- 4. check-claims ----------
+/** Deterministic first (instant). The model only adds what rules miss; if it fails we still return the rule results. */
+export async function checkClaimsAI(input: { text: string; sources: Fact[]; original?: string }, opts: { useModel?: boolean } = {}): Promise<{ warnings: ClaimWarning[]; addsNewDetail: boolean }> {
+  const text = stripPlaceholders(input.text);
+  const warnings = checkClaims(text, input.sources);
+  let addsNewDetail = warnings.length > 0;
+  if (opts.useModel !== false && text.trim()) {
+    try {
+      const user = `FACTS:\n${JSON.stringify(factsForPrompt(input.sources))}\n\nORIGINAL LINE: ${input.original ?? '(none)'}\nSTUDENT TEXT: ${text}`;
+      const j = await generateJson({ name: 'judge_claims', system: P.CLAIM_JUDGE_SYSTEM, user, schema: S.ClaimJudgeOutput, tier: 'fast', maxTokens: 1500 });
+      for (const w of j.warnings) if (!warnings.some((x) => norm(x.span) === norm(w.span))) warnings.push(w);
+      addsNewDetail = addsNewDetail || j.addsNewDetail;
+    } catch { /* keep deterministic result */ }
+  }
+  return { warnings, addsNewDetail };
+}
+
+// ---------- 5. detail-questions / extract-fact ----------
+const YES_NO = /^\s*(did|do|does|is|are|was|were|have|has|can|could|would|will)\b/i;
+export async function detailQuestions(input: { facts: Fact[]; max?: number }) {
+  const max = Math.min(input.max ?? 5, 8);
+  const out = await generateJson({ name: 'detail_questions', system: P.DETAIL_QUESTIONS_SYSTEM, user: `FACT BANK:\n${JSON.stringify(factsForPrompt(input.facts))}\nWrite up to ${max} questions.`, schema: S.DetailQuestionsOutput, tier: 'fast', maxTokens: 2000 });
+  const ids = new Set(input.facts.map((f) => f.id));
+  const used = new Set<string>();
+  const questions = out.questions
+    .filter((q) => ids.has(q.targetFactId) && !used.has(q.targetFactId) && !YES_NO.test(q.question) && used.add(q.targetFactId))
+    .slice(0, max)
+    .map((q, i) => ({ ...q, id: `Q${i + 1}` }));
+  return { questions };
+}
+
+export async function extractFact(input: { question: string; answer: string; targetFactId: string; facts: Fact[] }): Promise<{ facts: Fact[] }> {
+  needText(input.answer, 'Answer');
+  const user = `QUESTION: ${input.question}\nTARGET FACT: ${input.targetFactId}\nEXISTING FACTS:\n${JSON.stringify(factsForPrompt(input.facts))}\nSTUDENT ANSWER: ${input.answer}`;
+  const out = await generateJson({ name: 'extract_fact', system: P.EXTRACT_FACT_SYSTEM, user, schema: S.ExtractFactOutput, tier: 'fast', maxTokens: 2000 });
+  const taken = new Set(input.facts.map((f) => f.id));
+  const parentOk = taken.has(input.targetFactId);
+  const facts = out.facts.map((f) => {
+    const id = parentOk ? nextChildId(input.targetFactId, taken) : nextId(taken, 'U');
+    taken.add(id);
+    return { ...f, id, origin: 'user' as const, parentId: parentOk ? input.targetFactId : undefined };
+  });
+  return { facts };
+}

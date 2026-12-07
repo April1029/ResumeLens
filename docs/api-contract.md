@@ -1,6 +1,6 @@
-# ResumeLens API contract (draft v0.1)
+# ResumeLens API contract (draft v0.2)
 
-Status: **proposal for team review.** Nothing here is implemented yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
+Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint); the HTTP routes, storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
 
 All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`client/src/types.ts`](../client/src/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
 
@@ -19,7 +19,7 @@ These are the product's promises, so the **server enforces them in code**, not o
 1. **No fact, no suggestion.** Every suggestion cites fact ids in `sources`. If any id is not in the `facts` the client sent, the server drops that suggestion before responding.
 2. **The AI never writes to the resume.** The server only returns proposals. Applying them stays in the client (`applyDecisions`).
 3. **Only the user's words become facts.** A new fact's `details` must restate what the user said, nothing added.
-4. **Flag anything stronger than the facts.** Strong verbs ("led", "managed"), scale words ("hundreds"), and numbers that do not appear in the cited facts must produce a `flag`. The server runs a deterministic check on every suggestion after the model returns it, regardless of what the model said.
+4. **Flag anything stronger than the facts.** Strong verbs ("led", "managed"), scale words ("hundreds"), and numbers that do not appear in the cited facts must produce a `flag`. A fact that negates a word ("was not the team lead") does not support it. A number derived from the facts counts as supported: "3 other students" supports "team of 4". `[placeholders]` are ignored by the check. The server runs a deterministic check on every suggestion after the model returns it, regardless of what the model said.
 5. **Ids that point into the document must exist.** `op.bulletId`, `op.entryId`, `op.removeEntryId`, `sources`, `reqIds`, and `Trim.bulletId` are checked against the `doc`, `facts`, and `requirements` in the request.
 6. **Minimal data to the AI provider.** Send only what the call needs. Never log resume text.
 
@@ -32,6 +32,7 @@ These are the product's promises, so the **server enforces them in code**, not o
 - `400` for `invalid_input` (empty text, text over 30,000 characters, missing fields).
 - `502` for `model_error` or `model_output_invalid` (the model's output still failed validation after one automatic retry).
 - `429` / `504` for `rate_limited` / `timeout`.
+- In code: `InputError` (400) and `ModelError` with `code` (`model_error`, `model_output_invalid`, `rate_limited`, `timeout`) are thrown by the functions in `ai/`; the route layer maps them to the statuses above.
 - The client shows a plain-language message and keeps the user's input. It never falls back to invented content.
 
 ---
@@ -107,7 +108,7 @@ Extracts requirements from the posting, matches each to evidence, drafts suggest
 | `text` | the requirement as written in the posting |
 | `short` | 1 to 3 words for chips (e.g. "REST APIs") |
 | `type` | `"required"` or `"nice"` |
-| `base` | `EvidenceState`. `on`: clear evidence on the resume. `clearer`: on the resume but weakly stated. `bank`: only in the fact bank. `none`: nothing |
+| `base` | `EvidenceState`. The server downgrades `on`, `clearer` or `bank` to `none` when `evidence` has no existing fact id. `on`: clear evidence on the resume. `clearer`: on the resume but weakly stated. `bank`: only in the fact bank. `none`: nothing |
 | `evidence` | fact ids that support it (empty when `none`) |
 | `resolvedBy` | **computed by the server**: ids of suggestions that, if accepted, would make this requirement `on` |
 | `note` | one plain sentence on why this state |
@@ -119,13 +120,13 @@ Equivalent skills count as evidence. GitHub pull requests satisfy "code review t
 
 | Field | Rule |
 |---|---|
-| `id` | `S-1..S-n` |
+| `id` | `S-1..S-n`, unique. The server drops duplicates |
 | `reqIds` | requirements it targets (all must exist) |
 | `sources` | **required, at least one**, fact ids the edit is based on |
-| `current` / `suggested` | exact current text, and the proposed text |
+| `current` / `suggested` | `current` is **overwritten by the server with the real bullet text** for `replace`, so the diff is always honest. `suggested` is the proposed text |
 | `why` | one or two plain sentences, written for the user |
 | `kind` | `"wording"` only rewords or reorders what the resume already says. `"detail"` makes explicit something the resume does not say |
-| `claimCheck` | required when `kind` is `"detail"`: a yes/no question the user must answer before accepting |
+| `claimCheck` | a yes/no question the user must answer before accepting. Required when `kind` is `"detail"`, **unless the suggestion has a `flag` or its text contains a `[placeholder]`** (the user already has to act; this matches `SuggestionCard`). Omitted for `"wording"` |
 | `fromBank` | `true` when `sources` come only from the fact bank and not the resume |
 | `op` | `replace` (`bulletId` exists in `doc`), `add` (`entryId` exists), or `swap` (replace a whole entry with a bank fact; only when `fromBank`) |
 | `flag` | set when the text is stronger than the sources. `{ kind: "stronger" or "unsupported", message, saferText }`. `saferText` is always provided and must itself pass the claim check |
@@ -289,8 +290,8 @@ The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen 
 
 ## Open questions for the team
 
-1. Backend language and where the routes live (README suggests Node.js + Express).
-2. Which model and provider; the API key stays in a server environment variable and never in `client/`.
+1. Backend language and where the routes live (README suggests Node.js + Express). `ai/` is TypeScript and can be imported directly from a Node backend; another language would need it behind a small service.
+2. Which model and provider. Decided so far: the provider is a server setting (`LLM_PROVIDER` = `anthropic` or `gemini`), cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: which provider the team uses for the demo, and who pays.
 3. Does the client or the server own `requirements` after analysis (needed for `requirementUpdate` in `/api/chat`)?
 4. PDF/DOCX to text: part of endpoint 1 or a separate upload step?
 5. Persistence: until the database exists, the client keeps everything in memory and re-sends `facts` and `doc` on each call.
