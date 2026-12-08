@@ -1,0 +1,26 @@
+{
+  "name": "resumelens-ai",
+  "private": true,
+  "type": "module",
+  "description": "AI module for ResumeLens: prompts, schemas, validators. Pure functions; the backend only wires routes to them.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts",
+    "golden": "tsx scripts/golden.ts",
+    "golden:live": "tsx scripts/golden.ts --live",
+    "parse:live": "tsx scripts/parse.ts",
+    "chat:live": "tsx scripts/chat.ts",
+    "rest:live": "tsx scripts/rest.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.68.0",
+    "@google/genai": "^1.29.0",
+    "dotenv": "^17.2.3",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.20.6",
+    "typescript": "~5.6.2"
+  }
+}
