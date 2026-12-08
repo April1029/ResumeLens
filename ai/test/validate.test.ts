@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Fact } from '../../client/src/types';
 import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../client/src/data/demo';
-import { checkClaims, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
+import { checkClaims, cleanBullets, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];
 const byId = (ids: string[]) => ids.map((id) => facts.find((f) => f.id === id)!);
@@ -81,4 +81,31 @@ test('requirements claiming evidence without any are downgraded to none', () => 
 
 test('child fact ids do not collide', () => {
   assert.equal(nextChildId('P1', ['P1.a', 'P1.b']), 'P1.c');
+});
+
+test('plain-list sections returned as bullet-less entries are folded into bullets', () => {
+  const doc = { name: 'N', contact: 'c', sections: [
+    { id: 'skills', title: 'Skills', entries: [{ id: 'sk1', factId: 'K-LANG', title: 'Languages: Java', bullets: [] }, { id: 'sk2', factId: 'K-TOOLS', title: 'Tools: Git', bullets: [] }] },
+    { id: 'exp', title: 'Experience', entries: [{ id: 'e1', title: 'TA', meta: '2026', bullets: [{ id: 'e1b1', text: 'Graded' }] }] },
+  ] };
+  const { doc: out, folded } = foldBulletlessEntries(doc);
+  assert.deepEqual(folded, ['Skills']);
+  assert.equal(out.sections[0].entries.length, 1);
+  assert.deepEqual(out.sections[0].entries[0].bullets.map((b) => [b.id, b.text, b.factId]), [['sk1', 'Languages: Java', 'K-LANG'], ['sk2', 'Tools: Git', 'K-TOOLS']]);
+  assert.equal(out.sections[1].entries[0].bullets.length, 1);
+});
+
+test('cleanBullets strips list markers and drops fragments of a sibling bullet', () => {
+  const doc = { name: 'N', contact: 'c', sections: [{ id: 'edu', title: 'Education', entries: [{ id: 'ed1', title: 'B.S.', bullets: [
+    { id: 'b1', text: '- GPA 3.7. Coursework: Data Structures, Operating Systems' },
+    { id: 'b2', text: 'Data Structures' },
+    { id: 'b3', text: "• Dean's List" },
+  ] }] }] };
+  const texts = cleanBullets(doc).sections[0].entries[0].bullets.map((b) => b.text);
+  assert.deepEqual(texts, ['GPA 3.7. Coursework: Data Structures, Operating Systems', "Dean's List"]);
+});
+test('resumeLines matches whole lines only', () => {
+  const lines = resumeLines('EDUCATION\n- GPA 3.7. Coursework: Data Structures, Databases\n');
+  assert.ok(lines.has('gpa 3.7. coursework: data structures, databases'));
+  assert.ok(!lines.has('data structures'));
 });

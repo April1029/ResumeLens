@@ -21,6 +21,9 @@ export class ModelError extends Error {
 }
 
 const provider = () => (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'gemini';
+/** Backup model used when the primary keeps failing with 429/500/503. */
+const fallbackModel = () =>
+  provider() === 'anthropic' ? process.env.ANTHROPIC_MODEL_FALLBACK : process.env.GEMINI_MODEL_FALLBACK ?? 'gemini-3.1-flash-lite';
 const model = (tier: Tier) =>
   provider() === 'anthropic'
     ? (tier === 'fast' ? process.env.ANTHROPIC_MODEL_FAST : process.env.ANTHROPIC_MODEL) ?? (tier === 'fast' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5')
@@ -32,24 +35,26 @@ let gemini: GoogleGenAI | undefined;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isTransient = (e: unknown) => [429, 500, 503].includes((e as { status?: number })?.status ?? 0);
 
-/** Provider overloads (503) and rate limits (429) are usually brief: retry twice with backoff before giving up. */
+/** Provider overloads (503) and rate limits (429) are usually brief: retry with backoff, and switch to the backup model after two failures. */
 async function callRaw(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
+  const primary = model(req.tier ?? 'smart');
+  const backup = fallbackModel();
   for (let i = 0; ; i++) {
+    const useModel = i >= 2 && backup ? backup : primary;
     try {
-      return await callOnce(req, jsonSchema, user);
+      return await callOnce(req, jsonSchema, user, useModel);
     } catch (e) {
-      if (i >= 2 || !isTransient(e)) throw e;
-      await sleep(2000 * 2 ** i);
+      if (i >= 3 || !isTransient(e)) throw e;
+      await sleep(1500 * 2 ** i);
     }
   }
 }
 
-async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
-  const tier = req.tier ?? 'smart';
+async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string, modelName: string): Promise<unknown> {
   if (provider() === 'anthropic') {
     anthropic ??= new Anthropic();
     const res = await anthropic.messages.create({
-      model: model(tier),
+      model: modelName,
       max_tokens: req.maxTokens ?? 8000,
       system: req.system,
       messages: [{ role: 'user', content: user }],
@@ -62,7 +67,7 @@ async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, 
   }
   gemini ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const res = await gemini.models.generateContent({
-    model: model(tier),
+    model: modelName,
     contents: user,
     config: { systemInstruction: req.system, responseMimeType: 'application/json', responseJsonSchema: jsonSchema, maxOutputTokens: req.maxTokens ?? 8000 },
   });

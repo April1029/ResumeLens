@@ -4,7 +4,7 @@ import { generateJson } from './llm';
 import * as P from './prompts';
 import * as S from './schemas';
 import type { AnalyzeResult, ClaimWarning } from './schemas';
-import { LIMITS, checkClaims, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
+import { LIMITS, checkClaims, cleanBullets, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
 
 export class InputError extends Error {
   readonly code = 'invalid_input';
@@ -26,15 +26,20 @@ export async function parseResume(input: { resumeText: string }): Promise<{ fact
   needText(input.resumeText, 'Resume text');
   const out = await generateJson({ name: 'parse_resume', system: P.PARSE_RESUME_SYSTEM, user: `RESUME TEXT:\n${input.resumeText}`, schema: S.ParseResumeOutput, tier: 'fast', maxTokens: 12000 });
   const facts: Fact[] = out.facts.map((f) => ({ ...f, origin: 'resume' }));
+  out.doc = foldBulletlessEntries(cleanBullets(out.doc)).doc;
   const ids = new Set(facts.map((f) => f.id));
   const warnings = [...out.warnings];
   const source = norm(input.resumeText);
+  const lines = resumeLines(input.resumeText);
   for (const s of out.doc.sections) for (const e of s.entries) {
     if (e.factId && !ids.has(e.factId)) { warnings.push(`Entry "${e.title}" cites an unknown fact; link removed.`); e.factId = undefined; }
     for (const b of e.bullets) {
       if (b.factId && !ids.has(b.factId)) b.factId = undefined;
-      if (!source.includes(norm(b.text))) warnings.push(`A line was not copied exactly from your resume: "${b.text.slice(0, 60)}"`);
+      if (!lines.has(norm(b.text))) warnings.push(`A line was not copied exactly from your resume: "${b.text.slice(0, 60)}"`);
     }
+  }
+  for (const f of facts) for (const d of f.details) {
+    if (!source.includes(norm(stripMarker(d)).replace(/\.$/, ''))) warnings.push(`Fact ${f.id} has a detail not copied from your resume: "${d.slice(0, 60)}"`);
   }
   return { facts, doc: out.doc, warnings };
 }

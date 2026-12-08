@@ -168,3 +168,43 @@ export function nextChildId(parentId: string, taken: Iterable<string>): string {
 
 /** Normalize for "verbatim" comparisons. */
 export const norm = (s: string) => s.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+
+/**
+ * Repair a common parse mistake: a plain-list section (Activities, Skills) returned as one entry per line with no bullets.
+ * The UI edits and applies suggestions per bullet, so fold them into one untitled entry whose bullets are those lines.
+ * Only applies when EVERY entry in the section has zero bullets, so real jobs/projects are never touched.
+ */
+export function foldBulletlessEntries(doc: ResumeDoc): { doc: ResumeDoc; folded: string[] } {
+  const folded: string[] = [];
+  const sections = doc.sections.map((s) => {
+    if (!s.entries.length || s.entries.some((e) => e.bullets.length || !e.title.trim())) return s;
+    folded.push(s.title);
+    return { ...s, entries: [{ id: `${s.id}-list`, title: '', bullets: s.entries.map((e) => ({ id: e.id, text: e.title, factId: e.factId })) }] };
+  });
+  return { doc: { ...doc, sections }, folded };
+}
+
+const MARKER = /^\s*[-•*–—]\s+/;
+export const stripMarker = (t: string) => t.replace(MARKER, '').trim();
+
+/**
+ * Deterministic cleanup of parsed bullets: remove list markers ("- "), and drop a bullet that is only a
+ * fragment of a sibling bullet in the same entry (e.g. "Data Structures" next to "GPA 3.7. Coursework: Data Structures, ...").
+ * No content is lost: the fragment's words are still in the sibling.
+ */
+export function cleanBullets(doc: ResumeDoc): ResumeDoc {
+  return {
+    ...doc,
+    sections: doc.sections.map((s) => ({
+      ...s,
+      entries: s.entries.map((e) => {
+        const bullets = e.bullets.map((b) => ({ ...b, text: stripMarker(b.text) }));
+        const kept = bullets.filter((b, i) => !bullets.some((o, j) => j !== i && o.text.length > b.text.length && norm(o.text).includes(norm(b.text))));
+        return { ...e, bullets: kept };
+      }),
+    })),
+  };
+}
+
+/** Whole resume lines (markers stripped), normalized: a bullet must equal one of these to count as verbatim. */
+export const resumeLines = (text: string) => new Set(text.split(/\r?\n/).map((l) => norm(stripMarker(l))).filter(Boolean));

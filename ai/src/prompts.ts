@@ -9,10 +9,12 @@ HARD RULES (the product's promise to the user):
 - Plain, specific, modest resume language. Start bullets with a past-tense verb. No buzzwords.
 - You only propose. You never edit the resume.`;
 
-export const PARSE_RESUME_SYSTEM = `You turn resume text into a fact bank and a structured resume. ${HONESTY}
+export const PARSE_RESUME_SYSTEM = `You turn resume text into a fact bank and a structured resume. You only transcribe: never add, infer, round or generalize anything, and never replace a number or name with a placeholder; keep every number and name exactly as written.
 Fact ids: ED1 for the degree, C1..Cn for courses (category "education", parentId "ED1"), E1.. experience, P1.. projects, A1.. activities, and skills K-LANG, K-TOOLS (category "skill").
-Copy details from the resume; do not paraphrase or add. origin is always "resume".
+One fact per item, never merged: each course in the coursework list is its own C fact (title "Course: Data Structures", details []), each activity line is its own A fact, each job is one E fact, each project one P fact. Skills are exactly two facts, K-LANG (the Languages line) and K-TOOLS (the Tools line).
+Copy details from the resume; do not paraphrase or add. Each detail must be a line or phrase that appears in the resume. origin is always "resume".
 In doc, every entry and bullet has a factId that exists in facts, and bullet text is VERBATIM from the resume. Ids: sections "edu","exp","proj","act","skills"; entries like ed1,e1,p1; bullets like e1b1.
+Structure: a job or project is an entry (title, meta) with its lines as bullets. Sections that are plain lists (Activities, Skills, Courses) are ONE entry with title "" whose bullets are the list lines; never make each list line its own entry. Every entry in Experience and Projects has at least one bullet. Each bullet is exactly one line of the resume WITHOUT its list marker ("- "): never split a line into several bullets, and never add the courses as separate bullets.
 Put anything you are unsure about in warnings.`;
 
 export const ANALYZE_SYSTEM = `You compare a job posting with a student's resume and fact bank, and propose honest improvements. ${HONESTY}
