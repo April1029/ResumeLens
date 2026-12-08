@@ -105,12 +105,14 @@ export async function chat(input: { requirement: Requirement; message: string; h
     const r = sanitizeSuggestion(sg, { facts: allFacts, doc: input.doc, reqIds: new Set([input.requirement.id]) });
     if (r.ok) { suggestion = r.suggestion; notes.push(...r.notes); } else notes.push(`dropped ${r.reason}`);
   }
+  // Server-computed: a new user fact plus a valid suggestion means this requirement is now supported by the fact bank only.
   const factIds = new Set(allFacts.map((f) => f.id));
-  const ru = out.requirementUpdate && suggestion
-    ? { ...out.requirementUpdate, reqId: input.requirement.id, evidence: out.requirementUpdate.evidence.map((e) => remap.get(e) ?? e).filter((e) => factIds.has(e)) }
+  const modelEvidence = (out.requirementUpdate?.evidence ?? []).map((e) => remap.get(e) ?? e).filter((e) => factIds.has(e));
+  const ru = newFact && suggestion
+    ? { reqId: input.requirement.id, base: 'bank' as const, evidence: [...new Set([...modelEvidence, newFact.id])] }
     : null;
   if (out.newFact && !suggestion) notes.push('fact saved without a valid suggestion');
-  return { reply: out.reply, newFact, suggestion, requirementUpdate: ru && ru.evidence.length ? ru : null, notes };
+  return { reply: out.reply, newFact, suggestion, requirementUpdate: ru, notes };
 }
 
 // ---------- 4. check-claims ----------

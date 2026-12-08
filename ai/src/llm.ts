@@ -93,6 +93,7 @@ export async function generateJson<T extends z.ZodType>(req: JsonRequest<T>): Pr
   const jsonSchema = z.toJSONSchema(req.schema) as Record<string, unknown>;
   delete jsonSchema.$schema;
   let user = req.user;
+  let lastIssue: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let raw: unknown;
     try {
@@ -103,7 +104,8 @@ export async function generateJson<T extends z.ZodType>(req: JsonRequest<T>): Pr
     }
     const parsed = req.schema.safeParse(raw);
     if (parsed.success) return parsed.data;
-    user = `${req.user}\n\nYour previous answer failed validation:\n${z.prettifyError(parsed.error)}\nReturn a corrected answer.`;
+    lastIssue = z.prettifyError(parsed.error); // field paths and expected types only, no user text
+    user = `${req.user}\n\nYour previous answer failed validation:\n${lastIssue}\nReturn a corrected answer.`;
   }
-  throw new ModelError('model_output_invalid', 'The AI returned an answer we could not use.');
+  throw new ModelError('model_output_invalid', 'The AI returned an answer we could not use.', true, lastIssue);
 }
