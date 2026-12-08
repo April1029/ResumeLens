@@ -68,7 +68,7 @@ export async function analyzePosting(input: { postingText: string; company?: str
   const { reqs, notes: reqNotes } = toRequirements(modelReqs, suggestions, input.facts);
   notes.push(...reqNotes);
   const { gaps, trims } = sanitizeGapsAndTrims(out.gaps, out.trims, reqs, input.doc);
-  for (const r of reqs) if ((r.base === 'bank' || r.base === 'none') && !gaps.some((g) => g.reqId === r.id)) notes.push(`${r.id}: missing gap entry`);
+  for (const r of reqs) if ((r.base === 'bank' || r.base === 'none') && !r.resolvedBy.length && !gaps.some((g) => g.reqId === r.id)) notes.push(`${r.id}: missing gap entry`);
   return { company: input.company || out.company, role: input.role || out.role, requirements: reqs, suggestions, gaps, trims, notes };
 }
 

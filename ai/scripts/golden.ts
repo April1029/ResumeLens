@@ -21,9 +21,15 @@ if (!process.argv.includes('--live')) {
   }
 } else {
   const t0 = Date.now();
-  const out = await analyzePosting({ postingText: POSTING.text, company: POSTING.company, role: POSTING.role, facts, doc: MASTER_DOC });
+  const out = await analyzePosting({ postingText: POSTING.text, company: POSTING.company, role: POSTING.role, facts, doc: MASTER_DOC }).catch((e) => {
+    console.error('Provider error:', (e as Error).cause ?? e);
+    process.exit(1);
+  });
   console.log(`analyze took ${((Date.now() - t0) / 1000).toFixed(1)}s; ${out.requirements.length} reqs, ${out.suggestions.length} suggestions`);
   console.log('server notes:', out.notes);
+  for (const r of out.requirements) console.log(`  ${r.id} [${r.type}] ${r.base.padEnd(7)} ${r.short} <- ${r.evidence.join(',') || '-'}  | ${r.note}`);
+  for (const s of out.suggestions) console.log(`  ${s.id} ${s.kind} ${s.op.kind} reqs=${s.reqIds} src=${s.sources}${s.flag ? ' FLAG' : ''}\n     ${s.current}\n  -> ${s.suggested}`);
+  for (const g of out.gaps) console.log(`  gap ${g.reqId} reframe=${g.reframe.possible}: ${g.reframe.text}`);
   const req = (re: RegExp) => out.requirements.find((r) => re.test(r.text));
   const sug = (re: RegExp) => out.suggestions.find((s) => re.test(s.current));
   check('GitHub PRs vs GitLab merge requests not a gap', !out.gaps.some((g) => g.reqId === req(/merge requests/)?.id));

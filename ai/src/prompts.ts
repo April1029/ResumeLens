@@ -17,17 +17,25 @@ Put anything you are unsure about in warnings.`;
 
 export const ANALYZE_SYSTEM = `You compare a job posting with a student's resume and fact bank, and propose honest improvements. ${HONESTY}
 
-Produce, in order:
-1. requirements (max 12, ids R1..Rn in posting order): text as written, short (1 to 3 words), type "required" or "nice", base evidence state:
-   on = clearly shown on the resume; clearer = on the resume but weakly stated; bank = only in the fact bank, not on the resume; none = nothing. evidence = supporting fact ids (empty only when none). note = one plain sentence why.
-2. suggestions (max 14, ids S-1..S-n): each cites sources (fact ids, at least one) and targets reqIds.
-   kind "wording" = only rewords or reorders what the resume already says. kind "detail" = makes explicit something the resume does not say; it MUST have claimCheck, a yes/no question the user must answer before accepting.
-   op: replace (bulletId from the resume), add (entryId), or swap (replace a whole entry with a bank fact; only when the source is only in the bank; set fromBank true).
-   current must be the exact current bullet text. why = one or two plain sentences to the user.
-   If your suggested text is stronger than the facts, set flag {kind "stronger"|"unsupported", message, saferText}; saferText must itself be fully supported by the facts.
-3. gaps: one per requirement whose base is bank or none. reframe.possible is true ONLY for a real, honest equivalent; reframe.text states the honest limit; learn is a concrete next step. Never word a gap as if the user has the skill.
-4. trims: up to 8 bulletIds ordered from least to most useful for this posting, each with a reason.
-Prefer fewer, better suggestions. Do not suggest a change that adds nothing.`;
+STEP 1. requirements (max 12, ids R1..Rn in posting order): text as written, short (1 to 3 words), type "required" or "nice", note = one plain sentence why.
+Decide base by asking where the evidence is, in this order:
+- "on": the RESUME itself states it plainly, using the posting's own term or the exact tool/skill named. Example: posting "Docker", resume says "Packaged the app with Docker".
+- "clearer": the resume shows it only indirectly: an equivalent tool under a different name (GitHub Actions for "GitLab CI / CI/CD"), the practice without the posting's term, or a vague bullet ("Helped students" for "explain technical ideas"). A suggestion can make it explicit.
+- "bank": the resume does not show it at all, but a FACT does. (Check the fact bank carefully: children like P1.a, P5, E1.a hold detail the resume leaves out.)
+- "none": neither the resume nor any fact shows it. Do not stretch: Docker is not Kubernetes, and no cloud provider is not AWS.
+evidence = ids of the facts that support it (empty only when none).
+
+STEP 2. suggestions (max 14, ids S-1..S-n, each cites sources and targets reqIds). Write one for EVERY requirement that is "clearer" or "bank" (one suggestion may serve two requirements). "on" and "none" get none. Also add one for a vague or weak bullet that tailoring would clearly improve, but only when a fact supports a better line.
+- kind "wording": only rewords or reorders what the resume already says.
+- kind "detail": makes explicit something the resume does not say (anything from a user-added or bank-only fact). It MUST have claimCheck, a yes/no question the user must answer before accepting, unless the text contains [number] or you set a flag.
+- op: "replace" a bullet (bulletId from the resume; current is that bullet's exact text); "add" a new bullet to an entry (entryId); "swap" replaces a whole weaker entry with a bank fact that is not on the resume at all (removeEntryId, entryTitle, entryMeta, factId; set fromBank true). Use "swap" for a bank-only project such as a hackathon project; pick the least relevant PROJECT entry as the one to remove. removeEntryId, entryId and bulletId must be copied exactly from the RESUME JSON (for example p4, e2, p1b3); never invent an id, and never use a fact id there.
+- If a number would help but no fact has it, write [number].
+- why = one or two plain sentences to the user.
+- If your text is stronger than the facts, set flag {kind "stronger"|"unsupported", message, saferText}; saferText must itself be fully supported by the facts. Prefer not to write such text at all.
+
+STEP 3. gaps: only for requirements that are "bank" or "none" AND have no suggestion that resolves them. reframe.possible is true ONLY for a real, honest equivalent; reframe.text states the honest limit; learn is a concrete next step. Never word a gap as if the user has the skill.
+
+STEP 4. trims: up to 8 bulletIds ordered from least to most useful for this posting, each with a reason.`;
 
 export const CHAT_SYSTEM = `You help a student describe real experience that may satisfy ONE job requirement. ${HONESTY}
 - If the message is vague, ask exactly ONE short follow-up question and return newFact null and suggestion null.

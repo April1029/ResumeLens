@@ -133,7 +133,7 @@ Equivalent skills count as evidence. GitHub pull requests satisfy "code review t
 
 Placeholders: if a number would help but is not in the facts, use `[number]` in `suggested`. The client forces the user to fill it in or delete it. Never guess a number.
 
-**`gaps[]`** (type `Gap`): one per requirement whose `base` is `bank` or `none`.
+**`gaps[]`** (type `Gap`): one per requirement whose `base` is `bank` or `none` **and that no suggestion resolves** (a `bank` requirement with a suggestion, such as React via a `swap`, needs no gap).
 `reframe.possible` is `true` only for a real, honest equivalent (Docker is related to, but is not, Kubernetes). `reframe.text` states the honest limit. `learn` is a concrete next step. Never propose wording that claims the skill.
 
 **`trims[]`** (type `Trim`): up to 8 `bulletId`s ordered from least to most useful for this posting, each with a `reason`. Used by "Make room"; the client decides how many to hide.

@@ -15,8 +15,8 @@ export interface JsonRequest<T extends z.ZodType> {
 }
 
 export class ModelError extends Error {
-  constructor(public code: 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout', message: string, public retryable = true) {
-    super(message);
+  constructor(public code: 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout', message: string, public retryable = true, cause?: unknown) {
+    super(message, { cause });
   }
 }
 
@@ -24,12 +24,27 @@ const provider = () => (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' 
 const model = (tier: Tier) =>
   provider() === 'anthropic'
     ? (tier === 'fast' ? process.env.ANTHROPIC_MODEL_FAST : process.env.ANTHROPIC_MODEL) ?? (tier === 'fast' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5')
-    : (tier === 'fast' ? process.env.GEMINI_MODEL_FAST : process.env.GEMINI_MODEL) ?? 'gemini-2.5-flash';
+    : (tier === 'fast' ? process.env.GEMINI_MODEL_FAST : process.env.GEMINI_MODEL) ?? 'gemini-3.5-flash-lite';
 
 let anthropic: Anthropic | undefined;
 let gemini: GoogleGenAI | undefined;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const isTransient = (e: unknown) => [429, 500, 503].includes((e as { status?: number })?.status ?? 0);
+
+/** Provider overloads (503) and rate limits (429) are usually brief: retry twice with backoff before giving up. */
 async function callRaw(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
+  for (let i = 0; ; i++) {
+    try {
+      return await callOnce(req, jsonSchema, user);
+    } catch (e) {
+      if (i >= 2 || !isTransient(e)) throw e;
+      await sleep(2000 * 2 ** i);
+    }
+  }
+}
+
+async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
   const tier = req.tier ?? 'smart';
   if (provider() === 'anthropic') {
     anthropic ??= new Anthropic();
@@ -62,9 +77,10 @@ function mapError(e: unknown): never {
   if (e instanceof ModelError) throw e;
   const status = (e as { status?: number })?.status;
   const msg = e instanceof Error ? e.message : String(e);
-  if (status === 429) throw new ModelError('rate_limited', 'The AI service is busy. Try again in a moment.');
-  if (/timeout|timed out|ETIMEDOUT/i.test(msg)) throw new ModelError('timeout', 'The AI service took too long.');
-  throw new ModelError('model_error', 'The AI service could not complete the request.');
+  if (status === 429) throw new ModelError('rate_limited', 'The AI service is busy. Try again in a moment.', true, e);
+  if (/timeout|timed out|ETIMEDOUT/i.test(msg)) throw new ModelError('timeout', 'The AI service took too long.', true, e);
+  // `cause` keeps the provider's real error for logs; the message stays user-safe (never include resume text).
+  throw new ModelError('model_error', 'The AI service could not complete the request.', true, e);
 }
 
 /** Call the model, validate against the zod schema, retry ONCE with the validation error (contract: 502 after one retry). */
