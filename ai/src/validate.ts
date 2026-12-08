@@ -208,3 +208,20 @@ export function cleanBullets(doc: ResumeDoc): ResumeDoc {
 
 /** Whole resume lines (markers stripped), normalized: a bullet must equal one of these to count as verbatim. */
 export const resumeLines = (text: string) => new Set(text.split(/\r?\n/).map((l) => norm(stripMarker(l))).filter(Boolean));
+
+const NUM = /\d[\d,.]*/g;
+export const hasPlaceholder = (t: string) => /\[[^\]]+\]/.test(t);
+
+/**
+ * A user fact is only valid if it restates the user's own words: no [placeholders], and every digit string
+ * in its text appears in what the user wrote ("30" ok, "about 200" ok for "~200", but "50" is not).
+ */
+export function factRestatesUser(fact: { title: string; details: string[] }, userText: string): string | null {
+  const all = [fact.title, ...fact.details];
+  if (all.some(hasPlaceholder)) return 'contains a placeholder';
+  const said = new Set((userText.match(NUM) ?? []).map((n) => n.replace(/[,.]$/, '').replace(/,/g, '')));
+  for (const n of all.join(' ').match(NUM) ?? []) {
+    if (!said.has(n.replace(/[,.]$/, '').replace(/,/g, ''))) return `number ${n} was not said by the user`;
+  }
+  return null;
+}

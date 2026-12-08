@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Fact } from '../../client/src/types';
 import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../client/src/data/demo';
-import { checkClaims, cleanBullets, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
+import { checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];
 const byId = (ids: string[]) => ids.map((id) => facts.find((f) => f.id === id)!);
@@ -108,4 +108,11 @@ test('resumeLines matches whole lines only', () => {
   const lines = resumeLines('EDUCATION\n- GPA 3.7. Coursework: Data Structures, Databases\n');
   assert.ok(lines.has('gpa 3.7. coursework: data structures, databases'));
   assert.ok(!lines.has('data structures'));
+});
+
+test('factRestatesUser rejects placeholders and numbers the user never said', () => {
+  const say = 'About 30 in office hours. My setup guide is used by ~200 students.';
+  assert.equal(factRestatesUser({ title: 'TA', details: ['About 30 students a week', 'about 200 students'] }, say), null);
+  assert.match(factRestatesUser({ title: 'TA', details: ['Helped [number] students'] }, say) ?? '', /placeholder/);
+  assert.match(factRestatesUser({ title: 'TA', details: ['Helped 50 students'] }, say) ?? '', /50/);
 });

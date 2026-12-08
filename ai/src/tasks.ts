@@ -1,10 +1,11 @@
 // The five endpoints from docs/api-contract.md as plain async functions. The backend only calls these.
+import type { z } from 'zod';
 import type { Fact, Requirement, ResumeDoc, Suggestion } from '../../client/src/types';
 import { generateJson } from './llm';
 import * as P from './prompts';
 import * as S from './schemas';
 import type { AnalyzeResult, ClaimWarning } from './schemas';
-import { LIMITS, checkClaims, cleanBullets, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
+import { LIMITS, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
 
 export class InputError extends Error {
   readonly code = 'invalid_input';
@@ -117,19 +118,24 @@ export async function chat(input: { requirement: Requirement; message: string; h
 
 // ---------- 4. check-claims ----------
 /** Deterministic first (instant). The model only adds what rules miss; if it fails we still return the rule results. */
-export async function checkClaimsAI(input: { text: string; sources: Fact[]; original?: string }, opts: { useModel?: boolean } = {}): Promise<{ warnings: ClaimWarning[]; addsNewDetail: boolean }> {
+export async function checkClaimsAI(input: { text: string; sources: Fact[]; original?: string }, opts: { useModel?: boolean; timeoutMs?: number } = {}): Promise<{ warnings: ClaimWarning[]; addsNewDetail: boolean; modelChecked: boolean }> {
   const text = stripPlaceholders(input.text);
+  let modelChecked = false;
   const warnings = checkClaims(text, input.sources);
   let addsNewDetail = warnings.length > 0;
   if (opts.useModel !== false && text.trim()) {
     try {
       const user = `FACTS:\n${JSON.stringify(factsForPrompt(input.sources))}\n\nORIGINAL LINE: ${input.original ?? '(none)'}\nSTUDENT TEXT: ${text}`;
-      const j = await generateJson({ name: 'judge_claims', system: P.CLAIM_JUDGE_SYSTEM, user, schema: S.ClaimJudgeOutput, tier: 'fast', maxTokens: 1500 });
+      const call = generateJson({ name: 'judge_claims', system: P.CLAIM_JUDGE_SYSTEM, user, schema: S.ClaimJudgeOutput, tier: 'fast', maxTokens: 1500 });
+      call.catch(() => {}); // a late failure after the timeout must not surface
+      // The model step is a bonus: if it is slow or fails, the rule results above are still returned.
+      const j = await Promise.race([call, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('judge timeout')), opts.timeoutMs ?? 8000))]);
       for (const w of j.warnings) if (!warnings.some((x) => norm(x.span) === norm(w.span))) warnings.push(w);
       addsNewDetail = addsNewDetail || j.addsNewDetail;
+      modelChecked = true;
     } catch { /* keep deterministic result */ }
   }
-  return { warnings, addsNewDetail };
+  return { warnings, addsNewDetail, modelChecked };
 }
 
 // ---------- 5. detail-questions / extract-fact ----------
@@ -146,16 +152,26 @@ export async function detailQuestions(input: { facts: Fact[]; max?: number }) {
   return { questions };
 }
 
-export async function extractFact(input: { question: string; answer: string; targetFactId: string; facts: Fact[] }): Promise<{ facts: Fact[] }> {
+export async function extractFact(input: { question: string; answer: string; targetFactId?: string; facts: Fact[] }): Promise<{ facts: Fact[] }> {
   needText(input.answer, 'Answer');
-  const user = `QUESTION: ${input.question}\nTARGET FACT: ${input.targetFactId}\nEXISTING FACTS:\n${JSON.stringify(factsForPrompt(input.facts))}\nSTUDENT ANSWER: ${input.answer}`;
-  const out = await generateJson({ name: 'extract_fact', system: P.EXTRACT_FACT_SYSTEM, user, schema: S.ExtractFactOutput, tier: 'fast', maxTokens: 2000 });
+  const base = `QUESTION: ${input.question}\nTARGET FACT: ${input.targetFactId ?? '(none: new work)'}\nEXISTING FACTS:\n${JSON.stringify(factsForPrompt(input.facts))}\nSTUDENT ANSWER: ${input.answer}`;
+  let out: z.infer<typeof S.ExtractFactOutput> = { facts: [] };
+  let problem: string | null = null;
+  // Rule 3: only the user's words become facts. One retry with the problem named, then drop what still fails.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = problem ? `${base}\n\nYour previous answer was rejected: ${problem}. Copy numbers and words exactly from the student answer.` : base;
+    out = await generateJson({ name: 'extract_fact', system: P.EXTRACT_FACT_SYSTEM, user, schema: S.ExtractFactOutput, tier: 'fast', maxTokens: 2000 });
+    problem = out.facts.map((f) => factRestatesUser(f, input.answer)).find(Boolean) ?? null;
+    if (!problem) break;
+  }
   const taken = new Set(input.facts.map((f) => f.id));
-  const parentOk = taken.has(input.targetFactId);
-  const facts = out.facts.map((f) => {
-    const id = parentOk ? nextChildId(input.targetFactId, taken) : nextId(taken, 'U');
-    taken.add(id);
-    return { ...f, id, origin: 'user' as const, parentId: parentOk ? input.targetFactId : undefined };
-  });
+  const parentOk = !!input.targetFactId && taken.has(input.targetFactId);
+  const facts = out.facts
+    .filter((f) => !factRestatesUser(f, input.answer))
+    .map((f) => {
+      const id = parentOk ? nextChildId(input.targetFactId!, taken) : nextId(taken, 'U');
+      taken.add(id);
+      return { ...f, id, origin: 'user' as const, parentId: parentOk ? input.targetFactId : undefined };
+    });
   return { facts };
 }

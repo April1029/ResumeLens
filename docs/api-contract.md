@@ -221,7 +221,9 @@ Runs when the user edits a suggestion's text. Replaces the regex version in `che
 
 - `kind`: `"stronger"`, `"unsupported"`, or `"new-detail"` (true but not in the fact bank; the UI then asks "Is this accurate?").
 - `addsNewDetail` drives the "Yes, save it to my facts / Yes, just here / Go back" prompt.
-- Deterministic rules run first (same word lists as today). The model is called only to catch what rules cannot, such as a paraphrase that changes scope. Target response under 3 seconds so it can run as the user pauses typing.
+- Deterministic rules run first (same word lists as today). The model is called only to catch what rules cannot, such as a paraphrase that changes scope.
+- Two speeds: send `"mode": "fast"` (rules only, instant, safe to call on every pause while typing) and `"mode": "full"` (rules plus the model, a few seconds; call it when the user stops editing or leaves the field). Default is `full`. In code: `checkClaimsAI(input, { useModel })`.
+- `span` is the shortest words in `text` that cause the warning, not the whole sentence.
 - An empty `warnings` array means nothing found, not that the text is verified.
 
 ---
@@ -248,6 +250,7 @@ Follow-up questions during onboarding that draw out specifics the resume leaves 
 
 - Questions are about things that make a resume more concrete: your own role in a team project, scale (how many users), tools actually used, work not listed.
 - One question per fact at most. No yes/no questions. Never ask the user to confirm something flattering.
+- One thing per question, short, and never presuming anything the facts do not say. Prefer answers that are a number, a tool, or the user's own part.
 
 ## 5b. `POST /api/extract-fact`
 
@@ -270,7 +273,9 @@ Turns the user's answer to one question into facts.
 { "facts": [ /* Fact[], origin "user", parentId "P1", ids not colliding with request facts */ ] }
 ```
 
-Same rule as chat: details restate only what the user said, including limits ("was not the team lead"). Facts are always shown to the user to confirm in the UI before they count.
+`targetFactId` is optional: omit it when the question is about work that is not on the resume (the new facts then have no `parentId` and ids like `U1`).
+
+Same rule as chat: details restate only what the user said, including limits ("was not the team lead"). The server enforces it: a fact whose text contains a `[placeholder]` or a number the user did not write is rejected (one retry, then dropped). Facts are always shown to the user to confirm in the UI before they count.
 
 ---
 

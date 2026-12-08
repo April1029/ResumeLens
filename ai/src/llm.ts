@@ -22,12 +22,12 @@ export class ModelError extends Error {
 
 const provider = () => (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'gemini';
 /** Backup model used when the primary keeps failing with 429/500/503. */
-const fallbackModel = () =>
-  provider() === 'anthropic' ? process.env.ANTHROPIC_MODEL_FALLBACK : process.env.GEMINI_MODEL_FALLBACK ?? 'gemini-3.1-flash-lite';
+const fallbackModel = (tier: Tier) =>
+  provider() === 'anthropic' ? process.env.ANTHROPIC_MODEL_FALLBACK : process.env.GEMINI_MODEL_FALLBACK ?? (tier === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite');
 const model = (tier: Tier) =>
   provider() === 'anthropic'
     ? (tier === 'fast' ? process.env.ANTHROPIC_MODEL_FAST : process.env.ANTHROPIC_MODEL) ?? (tier === 'fast' ? 'claude-haiku-5-5' : 'claude-sonnet-5-5')
-    : (tier === 'fast' ? process.env.GEMINI_MODEL_FAST : process.env.GEMINI_MODEL) ?? 'gemini-3.5-flash-lite';
+    : (tier === 'fast' ? process.env.GEMINI_MODEL_FAST : process.env.GEMINI_MODEL) ?? (tier === 'fast' ? 'gemini-3.1-flash-lite' : 'gemini-3.5-flash-lite');
 
 let anthropic: Anthropic | undefined;
 let gemini: GoogleGenAI | undefined;
@@ -38,7 +38,7 @@ const isTransient = (e: unknown) => [429, 500, 503].includes((e as { status?: nu
 /** Provider overloads (503) and rate limits (429) are usually brief: retry with backoff, and switch to the backup model after two failures. */
 async function callRaw(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
   const primary = model(req.tier ?? 'smart');
-  const backup = fallbackModel();
+  const backup = fallbackModel(req.tier ?? 'smart');
   for (let i = 0; ; i++) {
     const useModel = i >= 2 && backup ? backup : primary;
     try {

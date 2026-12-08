@@ -9,7 +9,8 @@
     "golden": "tsx scripts/golden.ts",
     "golden:live": "tsx scripts/golden.ts --live",
     "parse:live": "tsx scripts/parse.ts",
-    "chat:live": "tsx scripts/chat.ts"
+    "chat:live": "tsx scripts/chat.ts",
+    "rest:live": "tsx scripts/rest.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.68.0",
