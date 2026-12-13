@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { CHAT_FACT, CHAT_SUGGESTION, GAPS, REQUIREMENTS, SUGGESTIONS, TRIMS } from '../../data/demo';
-import type { Decision, EvidenceState, Requirement, Suggestion } from '../../types';
-import { applyDecisions, availableSuggestions, hasPlaceholder, reqState } from '../../lib/resume';
+import type { Bullet, Decision, EvidenceState, Requirement, Suggestion } from '../../types';
+import { applyDecisions, availableSuggestions, hasPlaceholder, originalMarks, reqState } from '../../lib/resume';
 import { LINE_H, PAGE_LIMIT, ResumePaper } from '../../components/ResumePaper';
-import { Button, Chip, EVIDENCE, EvidenceSwatch, Modal, PRESSABLE, SectionLabel } from '../../components/ui';
+import { Button, Chip, EVIDENCE, EvidenceSwatch, Modal, PRESSABLE } from '../../components/ui';
 import { SuggestionCard } from './SuggestionCard';
 import { ChatPanel, type ChatMessage } from './ChatPanel';
 import { Summary } from './Summary';
@@ -16,7 +16,19 @@ const CHAT_SCRIPT = [
 ];
 
 type Group = 'decide' | 'explore' | 'covered';
-const GROUP_LABEL: Record<Group, string> = { decide: 'Needs a decision', explore: 'To explore', covered: 'Already covered' };
+type PaperView = 'marked' | 'clean' | 'original';
+const PAPER_VIEWS: [PaperView, string][] = [
+  ['marked', 'Changes marked'],
+  ['clean', 'Edited'],
+  ['original', 'Original'],
+];
+const GROUP_LABEL: Record<Group, string> = { decide: 'Review suggestions', explore: 'Explore gaps', covered: 'Already covered' };
+/** One line under each section header, so the order of work is clear before anything is opened. */
+const GROUP_NOTE: Record<Group, string> = {
+  decide: 'Accept, edit or skip each suggested change.',
+  explore: 'Optional. Nothing found yet; add a real experience or plan to learn it.',
+  covered: 'Your resume already shows these. Nothing to do.',
+};
 
 function targetOf(s: Suggestion, applied: boolean): string {
   if (s.op.kind === 'replace') return s.op.bulletId;
@@ -58,7 +70,7 @@ function Workspace() {
   const rowSugs = (rid: string) => suggestions.filter((s) => primaryOf(s) === rid);
   const groupOf = (r: Requirement): Group => (rowSugs(r.id).some(isPending) ? 'decide' : states[r.id] === 'none' ? 'explore' : 'covered');
   const requiredFirst = (a: Requirement, b: Requirement) => (a.type === b.type ? 0 : a.type === 'required' ? -1 : 1);
-  // Within "Needs a decision": required first, then weakest evidence first (the rows a suggestion helps most).
+  // Within "Review suggestions": required first, then weakest evidence first (the rows a suggestion helps most).
   const RANK: Record<EvidenceState, number> = { clearer: 0, bank: 1, none: 2, on: 3 };
   const decideOrder = (a: Requirement, b: Requirement) => requiredFirst(a, b) || RANK[states[a.id]] - RANK[states[b.id]];
   const groups: Record<Group, Requirement[]> = {
@@ -69,11 +81,12 @@ function Workspace() {
   // Display order of every suggestion, used for ←/→ and auto-advance.
   const ordered = [...groups.decide, ...groups.explore, ...groups.covered].flatMap((r) => rowSugs(r.id));
 
-  const firstPending = ordered.find(isPending);
-  const [openReq, setOpenReq] = useState<string | null>(() => (firstPending ? primaryOf(firstPending) : null));
-  const [activeSid, setActiveSid] = useState<string | null>(() => firstPending?.id ?? null);
-  const [groupOpen, setGroupOpen] = useState<Record<Group, boolean>>({ decide: true, explore: true, covered: false });
-  const [showChanges, setShowChanges] = useState(true);
+  // Everything starts folded: the three numbered sections show what to look at first.
+  const [openReq, setOpenReq] = useState<string | null>(null);
+  const [activeSid, setActiveSid] = useState<string | null>(null);
+  const [groupOpen, setGroupOpen] = useState<Record<Group, boolean>>({ decide: false, explore: false, covered: false });
+  // Left pane: the edited copy with changes marked, the same copy clean, or the original it started from.
+  const [paperView, setPaperView] = useState<PaperView>('marked');
   const [pageHeight, setPageHeight] = useState(0);
   const [roomOpen, setRoomOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
@@ -111,13 +124,14 @@ function Workspace() {
     if (openReq) document.getElementById(`row-${openReq}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [openReq]);
 
-  const focusSuggestion = (s: Suggestion) => {
-    const rid = primaryOf(s);
+  // Open a requirement (and its section, if folded), showing the given suggestion.
+  const openAt = (rid: string, sid: string | null) => {
     setOpenReq(rid);
-    setActiveSid(s.id);
+    setActiveSid(sid);
     const r = reqs.find((x) => x.id === rid);
-    if (r && groupOf(r) === 'covered') setGroupOpen((g) => ({ ...g, covered: true }));
+    if (r) setGroupOpen((g) => ({ ...g, [groupOf(r)]: true }));
   };
+  const focusSuggestion = (s: Suggestion) => openAt(primaryOf(s), s.id);
 
   const toggleRow = (r: Requirement) => {
     if (openReq === r.id) {
@@ -136,8 +150,7 @@ function Workspace() {
     const sameRow = rowSugs(primaryOf(s)).find((x) => x.id !== s.id && isPending(x));
     const next = sameRow ?? ordered.find((x) => x.id !== s.id && isPending(x));
     if (next) {
-      setOpenReq(primaryOf(next));
-      setActiveSid(next.id);
+      openAt(primaryOf(next), next.id);
     } else {
       setOpenReq(null);
       setActiveSid(null);
@@ -211,6 +224,12 @@ function Workspace() {
         baseName={base.name}
       />
     );
+
+  const onBulletClick = (b: Bullet) => {
+    const s = suggestions.find((x) => targetOf(x, isApplied(x)) === b.id);
+    if (s) focusSuggestion(s);
+    else if (b.factId) dispatch({ type: 'toast', text: `From fact ${b.factId}. No suggestion for this line.` });
+  };
 
   const decidedCount = suggestions.filter((s) => !isPending(s)).length;
   const lowRisk = suggestions.filter((s) => isPending(s) && s.kind === 'wording' && !s.flag && !hasPlaceholder(s.suggested));
@@ -365,6 +384,12 @@ function Workspace() {
         <main className="overflow-auto bg-[#EFEAE0] px-3 py-6 xl:px-5">
           <div className="mx-auto mb-3 max-w-[680px] rounded-lg border-2 border-ink bg-paper text-xs">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5">
+              {paperView === 'original' ? (
+                <span className="font-medium text-slate-700">
+                  <strong>{base.name}</strong> as it was. Grey lines are the ones your edits change.
+                </span>
+              ) : (
+                <>
               <strong>Tailored copy</strong>
               <FitMeter textEnd={pageHeight} />
               {pageHeight > PAGE_LIMIT ? (
@@ -376,33 +401,53 @@ function Workspace() {
                   {session.hidden.length} line{session.hidden.length === 1 ? '' : 's'} hidden
                 </button>
               ) : null}
-              <label className="ml-auto flex items-center gap-1.5">
-                <input type="checkbox" checked={showChanges} onChange={(e) => setShowChanges(e.target.checked)} /> Show changes
-              </label>
+                </>
+              )}
+              <div className="ml-auto flex overflow-hidden rounded-md border-2 border-ink" role="group" aria-label="Resume view">
+                {PAPER_VIEWS.map(([v, label]) => (
+                  <button
+                    key={v}
+                    aria-pressed={paperView === v}
+                    className={`px-2 py-0.5 font-bold ${paperView === v ? 'bg-ink text-paper' : 'bg-paper hover:bg-cream'}`}
+                    onClick={() => setPaperView(v)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
-            {roomOpen && (pageHeight > PAGE_LIMIT || session.hidden.length > 0) && <MakeRoom hidden={session.hidden} base={base.doc} onToggle={(id) => dispatch({ type: 'toggleTrim', bulletId: id })} />}
+            {paperView !== 'original' && roomOpen && (pageHeight > PAGE_LIMIT || session.hidden.length > 0) && <MakeRoom hidden={session.hidden} base={base.doc} onToggle={(id) => dispatch({ type: 'toggleTrim', bulletId: id })} />}
           </div>
-          <ResumePaper
-            showPageBreak
-            onMeasure={setPageHeight}
-            doc={tailored}
-            targetId={targetId}
-            evidenceFacts={evidenceFacts}
-            showChanges={showChanges}
-            onBulletClick={(b) => {
-              const s = suggestions.find((x) => targetOf(x, isApplied(x)) === b.id);
-              if (s) focusSuggestion(s);
-              else if (b.factId) dispatch({ type: 'toast', text: `From fact ${b.factId}. No suggestion for this line.` });
-            }}
-          />
+          {paperView === 'original' ? (
+            // Not measured: the fit meter always describes the tailored copy.
+            <ResumePaper
+              key="original"
+              doc={base.doc}
+              marks={originalMarks(suggestions, decisions, session.hidden)}
+              targetId={targetId}
+              evidenceFacts={evidenceFacts}
+              onBulletClick={onBulletClick}
+            />
+          ) : (
+            <ResumePaper
+              key="tailored"
+              showPageBreak
+              onMeasure={setPageHeight}
+              doc={tailored}
+              targetId={targetId}
+              evidenceFacts={evidenceFacts}
+              showChanges={paperView === 'marked'}
+              onBulletClick={onBulletClick}
+            />
+          )}
         </main>
 
         {/* Right: evidence map — requirements with their suggestions inline */}
         <aside className="order-first overflow-auto border-b-2 border-ink bg-cream px-4 py-5 lg:order-none lg:border-b-0 lg:border-l-2 xl:px-8" aria-label="Evidence map">
-          <div className="mx-auto max-w-[760px] space-y-4">
+          <div className="mx-auto max-w-[760px] space-y-4 2xl:max-w-[880px]">
             <div>
               <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-xl">Evidence map</h2>
+                <h2 className="font-display text-2xl">Evidence map</h2>
                 {lowRisk.length > 0 && (
                   <Button
                     size="sm"
@@ -427,6 +472,23 @@ function Workspace() {
                 {pendingCount > 0 ? `${pendingCount} to review` : 'All reviewed'}
                 {groups.explore.length > 0 ? ` · ${groups.explore.length} to explore` : ''}
               </p>
+              {/* At a glance: how the posting's requirements stand against your evidence. */}
+              <ul className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Requirements by evidence">
+                {(['on', 'clearer', 'bank', 'none'] as EvidenceState[]).map((st) => {
+                  const n = reqs.filter((r) => states[r.id] === st).length;
+                  return (
+                    <li key={st} className={`rounded-xl border-2 border-ink bg-paper px-3.5 py-3 ${n === 0 ? 'opacity-50' : ''}`}>
+                      <span className="flex items-center gap-2.5">
+                        <span aria-hidden className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-ink text-base ${EVIDENCE[st].fill}`}>
+                          {EVIDENCE[st].icon}
+                        </span>
+                        <span className="font-display text-3xl leading-none">{n}</span>
+                      </span>
+                      <span className="mt-2 block whitespace-nowrap text-sm font-bold text-slate-700">{EVIDENCE[st].label}</span>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
             {pendingCount === 0 && (
@@ -438,23 +500,51 @@ function Workspace() {
               </div>
             )}
 
-            {(['decide', 'explore', 'covered'] as Group[]).map((g) =>
-              groups[g].length === 0 ? null : (
+            {(['decide', 'explore', 'covered'] as Group[]).map((g, i) => {
+              if (groups[g].length === 0) return null;
+              const startHere = g === 'decide' && pendingCount > 0;
+              // Hierarchy: the section to start with is raised; optional is dashed; done is flat.
+              const head = startHere
+                ? 'border-ink bg-paper shadow-brut-sm hover:shadow-brut'
+                : g === 'explore'
+                  ? 'border-dashed border-ink bg-paper/70 hover:bg-paper'
+                  : 'border-ink/40 bg-paper/50 hover:bg-paper';
+              return (
                 <section key={g} aria-label={GROUP_LABEL[g]}>
                   <button
-                    className="mb-1.5 flex w-full items-center gap-2 text-left"
+                    className={`flex w-full items-start gap-4 rounded-xl border-2 px-4 py-4 text-left transition-shadow ${head}`}
                     onClick={() => setGroupOpen((o) => ({ ...o, [g]: !o[g] }))}
                     aria-expanded={groupOpen[g]}
                   >
-                    <span aria-hidden className="text-xs">{groupOpen[g] ? '▾' : '▸'}</span>
-                    <SectionLabel>
-                      {GROUP_LABEL[g]} ({groups[g].length})
-                    </SectionLabel>
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-ink text-base font-bold ${startHere ? 'bg-accent-strong text-paper' : 'bg-paper'}`}>
+                      {i + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <span className="text-xl font-bold leading-tight">{GROUP_LABEL[g]}</span>
+                        <span className="text-base text-slate-600">
+                          {groups[g].length} requirement{groups[g].length === 1 ? '' : 's'}
+                        </span>
+                        {startHere && <span className="rounded-full bg-ink px-2.5 py-0.5 text-xs font-bold text-paper">Start here</span>}
+                      </span>
+                      <span className="mt-0.5 block text-sm text-slate-600">{GROUP_NOTE[g]}</span>
+                      {!groupOpen[g] && (
+                        <span className="mt-3 flex flex-wrap gap-2">
+                          {groups[g].map((r) => (
+                            <span key={r.id} className="inline-flex items-center gap-1.5 rounded-md border border-ink/30 bg-cream px-2 py-1 text-xs font-bold">
+                              <EvidenceSwatch state={states[r.id]} size="sm" />
+                              {r.short}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                    <span aria-hidden className="mt-1 text-xl font-bold leading-none">{groupOpen[g] ? '▾' : '▸'}</span>
                   </button>
-                  {groupOpen[g] && <ul className="space-y-1.5">{groups[g].map((r) => renderRow(r, g))}</ul>}
+                  {groupOpen[g] && <ul className="mt-2 space-y-1.5 pl-6">{groups[g].map((r) => renderRow(r, g))}</ul>}
                 </section>
-              ),
-            )}
+              );
+            })}
           </div>
         </aside>
       </div>

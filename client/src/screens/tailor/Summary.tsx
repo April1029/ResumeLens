@@ -3,7 +3,7 @@ import { useStore } from '../../state/store';
 import type { Decision, ResumeDoc, Suggestion } from '../../types';
 import { Button, Card, Chip } from '../../components/ui';
 import { ResumePaper } from '../../components/ResumePaper';
-import { docToText, factIdsInDoc, finalText, hasPlaceholder, isAccepted } from '../../lib/resume';
+import { docToText, factIdsInDoc, finalText, hasPlaceholder, isAccepted, originalMarks } from '../../lib/resume';
 
 interface Props {
   suggestions: Suggestion[];
@@ -18,11 +18,13 @@ interface Props {
 export function Summary({ suggestions, decisions, tailored, company, role, link, baseName }: Props) {
   const { state, dispatch } = useStore();
   const [name, setName] = useState(`${company} copy`);
+  const [compare, setCompare] = useState(false);
   const accepted = suggestions.filter((s) => isAccepted(decisions[s.id]));
   const skipped = suggestions.filter((s) => decisions[s.id]?.status === 'skipped');
   const pending = suggestions.filter((s) => !decisions[s.id] || decisions[s.id].status === 'pending');
   const edited = accepted.filter((s) => decisions[s.id].status === 'edited').length;
-  const hiddenCount = state.session?.hidden.length ?? 0;
+  const hiddenIds = state.session?.hidden ?? [];
+  const hiddenCount = hiddenIds.length;
 
   // Show the payoff of the fact bank: facts this copy drew on, and how many you'd otherwise have to re-explain.
   const baseDoc = state.versions.find((v) => v.id === state.session?.baseVersionId)?.doc;
@@ -80,6 +82,31 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
     });
     dispatch({ type: 'toast', text: applied ? `Saved “${versionName}” and logged your application` : `Saved “${versionName}” to your resumes` });
   };
+
+  if (compare && baseDoc)
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-8">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <Button size="sm" variant="ghost" onClick={() => setCompare(false)}>← Back to summary</Button>
+          <h1 className="text-2xl font-semibold tracking-tight">Original and edited, side by side</h1>
+        </div>
+        <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+          <span><span className="mr-1 inline-block h-3 w-3 border-l-[3px] border-slate-400 bg-slate-100 align-middle" /> Grey: replaced, swapped out or hidden</span>
+          <span><span className="mr-1 inline-block h-3 w-3 border-l-[3px] border-found-strong bg-found-soft align-middle" /> Green: new or reworded</span>
+          <span>Hover a green line to see what it said before.</span>
+        </p>
+        <div className="grid gap-6 md:grid-cols-2">
+          <section aria-label="Original resume">
+            <h2 className="mb-2 text-sm font-bold">{baseName} (original, unchanged)</h2>
+            <ResumePaper doc={baseDoc} marks={originalMarks(suggestions, decisions, hiddenIds)} />
+          </section>
+          <section aria-label="Edited resume">
+            <h2 className="mb-2 text-sm font-bold">{name.trim() || `${company} copy`} (edited)</h2>
+            <ResumePaper doc={tailored} showPageBreak />
+          </section>
+        </div>
+      </div>
+    );
 
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[1fr_minmax(0,680px)]">
@@ -193,6 +220,14 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
         </Card>
       </div>
       <div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">Your edited copy</h2>
+          {baseDoc && (
+            <Button size="sm" onClick={() => setCompare(true)}>
+              Compare with {baseName} ⇆
+            </Button>
+          )}
+        </div>
         <ResumePaper doc={tailored} showPageBreak />
       </div>
     </div>
