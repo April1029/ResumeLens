@@ -3,7 +3,7 @@ import type { LogStep } from '../components/LiveLog';
 import { EVIDENCE, EvidenceSwatch } from '../components/ui';
 import { availableSuggestions, reqState } from '../lib/resume';
 import type { Fact, Requirement } from '../types';
-import { POSTING, REQUIREMENTS, SUGGESTIONS } from './demo';
+import { REQUIREMENTS, SUGGESTIONS } from './demo';
 
 export const PARSE_LOG: LogStep[] = [
   { label: 'Reading your resume', done: 'Read 1 page · 5 sections', ms: 1100 },
@@ -16,11 +16,8 @@ export const PARSE_LOG: LogStep[] = [
 
 export function analyzeLog(facts: Fact[], reqs: Requirement[] = REQUIREMENTS): LogStep[] {
   const sugs = availableSuggestions(SUGGESTIONS, facts).filter((s) => reqs.some((r) => r.id === s.reqIds[0]));
-  const required = reqs.filter((r) => r.type === 'required');
-  const nice = reqs.filter((r) => r.type === 'nice');
   const flagged = sugs.filter((s) => s.flag).length;
   return [
-    { label: 'Loading your checked requirements', done: `${required.length} required and ${nice.length} nice-to-have from ${POSTING.company}`, ms: 700 },
     {
       label: 'Matching each one to your resume and fact bank',
       done: `Matched all ${reqs.length} requirements`,

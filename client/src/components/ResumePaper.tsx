@@ -21,13 +21,15 @@ interface Props {
   showPageBreak?: boolean;
   /** Reports where the text ends (unscaled px from the top of the page) whenever it changes. */
   onMeasure?: (height: number) => void;
+  /** On the original resume: bullet or entry ids that the edited copy changes, removes or hides, with a short label. */
+  marks?: Record<string, string>;
 }
 
 /**
  * "Calm content": the resume renders as a plain document so it looks the way it will when exported.
  * Laying it out at a fixed page width makes the one-page measurement match the export, whatever the screen width.
  */
-export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, onBulletClick, showPageBreak = false, onMeasure }: Props) {
+export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, onBulletClick, showPageBreak = false, onMeasure, marks }: Props) {
   const outer = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -73,17 +75,19 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
             {s.entries.map((e) => {
               const entryTarget = targetId === e.id;
               const entryChanged = showChanges && e.changedBy;
+              const entryMark = marks?.[e.id];
               return (
                 <div
                   key={e.id}
                   id={`r-${e.id}`}
-                  className={`mb-2 rounded-sm ${entryTarget ? 'outline outline-2 outline-offset-2 outline-accent-strong' : ''} ${entryChanged ? 'bg-found-soft' : ''}`}
+                  className={`mb-2 rounded-sm ${entryTarget ? 'outline outline-2 outline-offset-2 outline-accent-strong' : ''} ${entryChanged ? 'bg-found-soft' : ''} ${entryMark ? 'bg-slate-100 outline outline-1 outline-slate-400' : ''}`}
                 >
                   {e.title && (
                     <div className="flex items-baseline justify-between gap-4">
                       <span className="font-semibold">
                         {e.title}
                         {entryChanged && <ChangeTag id={e.changedBy!} />}
+                        {entryMark && <MarkTag label={entryMark} />}
                       </span>
                       <span className="shrink-0 text-[11px] italic text-[#555]">{e.meta}</span>
                     </div>
@@ -93,6 +97,7 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
                       const isTarget = targetId === b.id;
                       const isEvidence = !!(b.factId && evidenceFacts?.has(b.factId));
                       const changed = showChanges && b.changedBy && !e.changedBy;
+                      const mark = entryMark ? undefined : marks?.[b.id];
                       return (
                         <li
                           key={b.id}
@@ -101,10 +106,11 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
                           onClick={onBulletClick ? () => onBulletClick(b) : undefined}
                           className={`relative rounded-sm pl-4 pr-1 transition-colors before:absolute before:left-1 before:content-['•'] ${
                             isTarget ? 'bg-accent-soft outline outline-2 outline-accent-strong' : isEvidence ? 'bg-accent-soft/70' : ''
-                          } ${changed ? 'border-l-[3px] border-found-strong bg-found-soft' : ''} ${onBulletClick ? 'cursor-pointer hover:bg-[#f4f1ea]' : ''}`}
+                          } ${changed ? 'border-l-[3px] border-found-strong bg-found-soft' : ''} ${mark ? 'border-l-[3px] border-slate-400 bg-slate-100' : ''} ${onBulletClick ? 'cursor-pointer hover:bg-[#f4f1ea]' : ''}`}
                         >
                           {b.text}
                           {changed && <ChangeTag id={b.changedBy!} />}
+                          {mark && <MarkTag label={mark} />}
                         </li>
                       );
                     })}
@@ -129,6 +135,15 @@ function ChangeTag({ id }: { id: string }) {
   return (
     <span className="ml-1.5 inline-block rounded-sm bg-found-strong px-1 align-middle font-sans text-[9px] font-semibold uppercase tracking-wide text-white">
       {id} applied
+    </span>
+  );
+}
+
+/** Grey, not green: on the original these lines are what's being replaced, not what's new. */
+function MarkTag({ label }: { label: string }) {
+  return (
+    <span className="ml-1.5 inline-block rounded-sm bg-slate-500 px-1 align-middle font-sans text-[9px] font-semibold uppercase tracking-wide text-white">
+      {label}
     </span>
   );
 }

@@ -8,6 +8,21 @@ export function finalText(s: Suggestion, d?: Decision): string {
 }
 
 /** Build the tailored copy: base doc + accepted suggestions, applied in order, minus hidden lines. The base doc is never mutated. */
+/**
+ * Lines on the original that the edited copy replaces, swaps out or hides, keyed by bullet or entry id.
+ * Added lines have nothing on the original to mark.
+ */
+export function originalMarks(suggestions: Suggestion[], decisions: Record<string, Decision>, hidden: string[] = []): Record<string, string> {
+  const marks: Record<string, string> = {};
+  for (const id of hidden) marks[id] = 'hidden';
+  for (const s of suggestions) {
+    if (!isAccepted(decisions[s.id])) continue;
+    if (s.op.kind === 'replace') marks[s.op.bulletId] = `${s.id} rewords`;
+    else if (s.op.kind === 'swap') marks[s.op.removeEntryId] = `${s.id} swaps out`;
+  }
+  return marks;
+}
+
 export function applyDecisions(base: ResumeDoc, suggestions: Suggestion[], decisions: Record<string, Decision>, hidden: string[] = []): ResumeDoc {
   const doc: ResumeDoc = structuredClone(base);
   if (hidden.length) {
