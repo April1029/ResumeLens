@@ -1,0 +1,81 @@
+import { randomUUID } from 'node:crypto';
+import express, { type RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import * as ai from '../../ai/src/index';
+import { Requests as R } from '../../ai/src/index';
+import { HttpError, body, errorHandler } from './errors';
+
+/** The ai/ functions the routes call. Tests pass fakes so no model is called. */
+export type Ai = Pick<typeof ai, 'parseResume' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
+
+export interface AppOptions {
+  ai?: Ai;
+  /** Model-calling requests per minute per IP. 0 turns the limit off. */
+  rateLimitPerMin?: number;
+}
+
+const parse = <T extends R.z.ZodType>(schema: T, data: unknown): R.z.infer<T> => {
+  const r = schema.safeParse(data);
+  if (!r.success) throw new HttpError(400, 'invalid_input', `Invalid request: ${R.describeIssues(r.error)}`);
+  return r.data;
+};
+
+/** Express 5 forwards rejected promises to the error handler. */
+const route = <T extends R.z.ZodType>(schema: T, run: (input: R.z.infer<T>) => Promise<unknown>): RequestHandler =>
+  async (req, res) => {
+    res.json(await run(parse(schema, req.body)));
+  };
+
+export function createApp({ ai: fns = ai, rateLimitPerMin = 20 }: AppOptions = {}) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const id = randomUUID().slice(0, 8);
+    const start = Date.now();
+    res.locals.requestId = id;
+    res.on('finish', () => console.log(`[${id}] ${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms`));
+    next();
+  });
+  app.use(express.json({ limit: '200kb' }));
+
+  app.get('/api/health', (_req, res) => {
+    const provider = process.env.LLM_PROVIDER ?? 'gemini';
+    const key = provider === 'anthropic' ? process.env.ANTHROPIC_API_KEY : process.env.GEMINI_API_KEY;
+    res.json({ ok: true, provider, keyConfigured: !!key });
+  });
+
+  if (rateLimitPerMin > 0) {
+    app.use('/api', rateLimit({
+      windowMs: 60_000,
+      limit: rateLimitPerMin,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      // Rules-only claim checks never reach the model, so they are not counted.
+      skip: (req) => req.method === 'GET' || (req.path === '/check-claims' && req.body?.mode === 'fast'),
+      handler: (_req, res) => res.status(429).json(body('rate_limited', 'Too many requests. Try again in a minute.', true)),
+    }));
+  }
+
+  // `notes` (what the validators dropped or fixed) are for logs and the golden test, not for the browser.
+  app.post('/api/parse-resume', route(R.ParseResumeRequest, (i) => fns.parseResume(i)));
+  app.post('/api/analyze-posting', route(R.AnalyzePostingRequest, async (i) => {
+    const { notes: _notes, ...out } = await fns.analyzePosting(i);
+    return out;
+  }));
+  app.post('/api/chat', route(R.ChatRequest, async (i) => {
+    const { notes: _notes, ...out } = await fns.chat(i);
+    return out;
+  }));
+  app.post('/api/check-claims', route(R.CheckClaimsRequest, async ({ mode, ...i }) => {
+    const { warnings, addsNewDetail } = await fns.checkClaimsAI(i, { useModel: mode === 'full' });
+    return { warnings, addsNewDetail };
+  }));
+  app.post('/api/detail-questions', route(R.DetailQuestionsRequest, (i) => fns.detailQuestions(i)));
+  app.post('/api/extract-fact', route(R.ExtractFactRequest, (i) => fns.extractFact(i)));
+
+  app.use('/api', () => {
+    throw new HttpError(404, 'not_found', 'No such endpoint.');
+  });
+  app.use(errorHandler);
+  return app;
+}

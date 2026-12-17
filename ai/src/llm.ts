@@ -20,7 +20,7 @@ export class ModelError extends Error {
   }
 }
 
-const provider = () => (process.env.LLM_PROVIDER ?? 'anthropic') as 'anthropic' | 'gemini';
+const provider = () => (process.env.LLM_PROVIDER ?? 'gemini') as 'anthropic' | 'gemini';
 /** Backup model used when the primary keeps failing with 429/500/503. */
 const fallbackModel = (tier: Tier) =>
   provider() === 'anthropic' ? process.env.ANTHROPIC_MODEL_FALLBACK : process.env.GEMINI_MODEL_FALLBACK ?? (tier === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite');
@@ -31,6 +31,9 @@ const model = (tier: Tier) =>
 
 let anthropic: Anthropic | undefined;
 let gemini: GoogleGenAI | undefined;
+
+/** Per-attempt time limit. LLM_TIMEOUT_MS overrides both tiers. */
+const timeoutMs = (tier: Tier) => Number(process.env.LLM_TIMEOUT_MS) || (tier === 'fast' ? 30_000 : 90_000);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isTransient = (e: unknown) => [429, 500, 503].includes((e as { status?: number })?.status ?? 0);
@@ -51,6 +54,17 @@ async function callRaw(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, u
 }
 
 async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string, modelName: string): Promise<unknown> {
+  const signal = AbortSignal.timeout(timeoutMs(req.tier ?? 'smart'));
+  try {
+    return await callProvider(req, jsonSchema, user, modelName, signal);
+  } catch (e) {
+    // SDKs wrap an abort in their own error types; report it as our timeout either way.
+    if (signal.aborted) throw new ModelError('timeout', 'The AI service took too long.', true, e);
+    throw e;
+  }
+}
+
+async function callProvider(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string, modelName: string, signal: AbortSignal): Promise<unknown> {
   if (provider() === 'anthropic') {
     anthropic ??= new Anthropic();
     const res = await anthropic.messages.create({
@@ -60,17 +74,21 @@ async function callOnce(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, 
       messages: [{ role: 'user', content: user }],
       tools: [{ name: req.name, description: `Return the ${req.name} result.`, input_schema: jsonSchema as Anthropic.Tool.InputSchema }],
       tool_choice: { type: 'tool', name: req.name },
-    });
+    }, { signal });
     const block = res.content.find((b) => b.type === 'tool_use');
     if (!block || block.type !== 'tool_use') throw new ModelError('model_output_invalid', 'model returned no tool call');
     return block.input;
   }
+  // Without a key the SDK falls back to a slow Google Cloud credential lookup; fail at once instead.
+  if (!process.env.GEMINI_API_KEY) throw new ModelError('model_error', 'The AI service is not configured on the server.', false);
   gemini ??= new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   const res = await gemini.models.generateContent({
     model: modelName,
     contents: user,
-    config: { systemInstruction: req.system, responseMimeType: 'application/json', responseJsonSchema: jsonSchema, maxOutputTokens: req.maxTokens ?? 8000 },
+    config: { systemInstruction: req.system, responseMimeType: 'application/json', responseJsonSchema: jsonSchema, maxOutputTokens: req.maxTokens ?? 8000, abortSignal: signal },
   });
+  // A cut-off answer is not valid JSON; name the real cause so logs show it.
+  if (res.candidates?.[0]?.finishReason === 'MAX_TOKENS') throw new ModelError('model_output_invalid', `model hit the ${req.maxTokens ?? 8000}-token output limit`);
   try {
     return JSON.parse(res.text ?? '');
   } catch {

@@ -1,6 +1,6 @@
 # ResumeLens API contract (draft v0.2)
 
-Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint); the HTTP routes, storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
+Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint), and the HTTP routes in [`server/`](../server/README.md); storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
 
 All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`client/src/types.ts`](../client/src/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
 
@@ -29,9 +29,10 @@ These are the product's promises, so the **server enforces them in code**, not o
 { "error": { "code": "invalid_input | model_error | model_output_invalid | rate_limited | timeout", "message": "human-readable", "retryable": true } }
 ```
 
-- `400` for `invalid_input` (empty text, text over 30,000 characters, missing fields).
+- `400` for `invalid_input` (empty text, text over 30,000 characters, missing fields, body that is not JSON). `413` with `invalid_input` when the body is over 200 KB.
 - `502` for `model_error` or `model_output_invalid` (the model's output still failed validation after one automatic retry).
-- `429` / `504` for `rate_limited` / `timeout`.
+- `429` / `504` for `rate_limited` / `timeout`. `429 rate_limited` is also returned by the server's own per-IP limit.
+- `404 not_found` for an unknown `/api` path; `500 internal_error` for a server bug (generic message, details only in server logs).
 - In code: `InputError` (400) and `ModelError` with `code` (`model_error`, `model_output_invalid`, `rate_limited`, `timeout`) are thrown by the functions in `ai/`; the route layer maps them to the statuses above.
 - The client shows a plain-language message and keeps the user's input. It never falls back to invented content.
 
@@ -295,8 +296,8 @@ The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen 
 
 ## Open questions for the team
 
-1. Backend language and where the routes live (README suggests Node.js + Express). `ai/` is TypeScript and can be imported directly from a Node backend; another language would need it behind a small service.
-2. Which model and provider. Decided so far: the provider is a server setting (`LLM_PROVIDER` = `anthropic` or `gemini`), cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: which provider the team uses for the demo, and who pays.
+1. Backend language and where the routes live. **Built: Node.js + Express in `server/`**, importing `ai/` directly.
+2. Which model and provider. **Decided: Gemini** (`LLM_PROVIDER=gemini`, now the default). Cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: who pays, and whether user tests need a paid key (check Google's current terms on using free-tier requests to improve its products).
 3. Does the client or the server own `requirements` after analysis (needed for `requirementUpdate` in `/api/chat`)?
 4. PDF/DOCX to text: part of endpoint 1 or a separate upload step?
 5. Persistence: until the database exists, the client keeps everything in memory and re-sends `facts` and `doc` on each call.

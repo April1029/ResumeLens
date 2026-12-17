@@ -2,3 +2,4 @@ export { parseResume, analyzePosting, chat, checkClaimsAI, detailQuestions, extr
 export { ModelError } from './llm';
 export { checkClaims, sanitizeSuggestion } from './validate';
 export type { AnalyzeResult, ClaimWarning } from './schemas';
+export * as Requests from './requests';
