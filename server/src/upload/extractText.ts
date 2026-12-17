@@ -50,6 +50,8 @@ export async function extractText(buf: Buffer, filename?: string): Promise<Extra
       await pdf.cleanup().catch(() => {});
     }
   } else if (kind === 'docx') {
+    const problem = zipProblem(buf);
+    if (problem) throw unreadable(problem);
     try {
       raw = (await mammoth.extractRawText({ buffer: buf })).value;
     } catch {
@@ -67,4 +69,35 @@ export async function extractText(buf: Buffer, filename?: string): Promise<Extra
       : 'This file has almost no text. Paste the text instead.');
   }
   return { kind, text: text.slice(0, MAX_TEXT), pages, truncated: text.length > MAX_TEXT };
+}
+
+const MAX_UNZIPPED_BYTES = 50 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 2000;
+
+/**
+ * Reads the zip's central directory (its table of contents) without unpacking anything, and refuses
+ * files that would expand past MAX_UNZIPPED_BYTES: a small upload must not become gigabytes in memory.
+ */
+export function zipProblem(buf: Buffer): string | null {
+  const bad = 'We could not open this Word file. Save it as .docx again, or paste the text instead.';
+  // End-of-central-directory record: signature 0x06054b50, within the last 22 + 65535 bytes.
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) return bad;
+  const count = buf.readUInt16LE(eocd + 10);
+  let p = buf.readUInt32LE(eocd + 16);
+  if (count === 0xffff || p === 0xffffffff) return 'This Word file is too large to read.'; // ZIP64: never needed for a resume
+  if (count > MAX_ZIP_ENTRIES) return 'This Word file is too large to read.';
+  let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (p + 46 > buf.length || buf.readUInt32LE(p) !== 0x02014b50) return bad;
+    const size = buf.readUInt32LE(p + 24);
+    if (size === 0xffffffff) return 'This Word file is too large to read.';
+    total += size;
+    if (total > MAX_UNZIPPED_BYTES) return 'This Word file is too large to read.';
+    p += 46 + buf.readUInt16LE(p + 28) + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+  }
+  return null;
 }

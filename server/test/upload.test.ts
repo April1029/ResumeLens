@@ -70,3 +70,15 @@ test('long text is cut to 30,000 characters and marked', async () => {
   assert.equal(res.body.text.length, 30_000);
   assert.equal(res.body.truncated, true);
 });
+
+test('a DOCX that would unpack past 50 MB is refused before unzipping', async () => {
+  const res = await upload(fixture('bomb.docx'), 'bomb.docx');
+  assert.equal(res.status, 422);
+  assert.equal(res.body.error.code, 'file_unreadable');
+  assert.match(res.body.error.message, /too large/);
+});
+
+test('zipProblem accepts a normal DOCX', async () => {
+  const { zipProblem } = await import('../src/upload/extractText');
+  assert.equal(zipProblem(fixture('resume.docx')), null);
+});

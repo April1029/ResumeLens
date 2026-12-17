@@ -2,7 +2,8 @@ import type { ErrorRequestHandler } from 'express';
 import { InputError, ModelError } from '../../ai/src/index';
 
 export type ErrorCode = 'invalid_input' | 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout' | 'not_found' | 'internal_error'
-  | 'posting_blocked' | 'posting_unreadable' | 'unsupported_file' | 'file_unreadable';
+  | 'posting_blocked' | 'posting_unreadable' | 'unsupported_file' | 'file_unreadable'
+  | 'access_denied';
 
 export class HttpError extends Error {
   constructor(public status: number, public code: ErrorCode, message: string, public retryable = false) {

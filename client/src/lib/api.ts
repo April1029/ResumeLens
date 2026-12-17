@@ -45,6 +45,8 @@ export interface ExtractTextResponse { kind: 'pdf' | 'docx' | 'txt'; text: strin
 export type ApiErrorCode =
   | 'invalid_input' | 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout' | 'not_found' | 'internal_error'
   | 'posting_blocked' | 'posting_unreadable' | 'unsupported_file' | 'file_unreadable'
+  /** The deployment requires an access code (see setAccessCode). */
+  | 'access_denied'
   /** Client-side: the server could not be reached, or the call was cancelled. */
   | 'network' | 'aborted';
 
@@ -74,6 +76,7 @@ export function userMessage(e: unknown): string {
       return e.message.startsWith('Invalid request:') ? 'Something went wrong on our side. Your work is still here; try again.' : e.message;
     case 'posting_blocked': case 'posting_unreadable': case 'unsupported_file': case 'file_unreadable':
       return e.message;
+    case 'access_denied': return 'Enter the access code you were given to use ResumeLens.';
     case 'rate_limited': return 'ResumeLens is busy right now. Wait a moment and try again.';
     case 'timeout': return 'That took longer than expected. Try again.';
     case 'network': return 'Could not reach ResumeLens. Check your connection and try again.';
@@ -91,6 +94,17 @@ export interface CallOptions {
 }
 
 const BASE = '/api';
+const ACCESS_KEY = 'resumelens.accessCode';
+
+/** Test deployments may require a shared access code. Stored in this browser only. */
+export function setAccessCode(code: string | null) {
+  if (code) localStorage.setItem(ACCESS_KEY, code);
+  else localStorage.removeItem(ACCESS_KEY);
+}
+const accessHeader = (): Record<string, string> => {
+  const code = typeof localStorage === 'undefined' ? null : localStorage.getItem(ACCESS_KEY);
+  return code ? { 'x-access-code': code } : {};
+};
 
 /** One signal that fires on the caller's signal or the timeout, whichever comes first. */
 function withTimeout(signal: AbortSignal | undefined, ms: number): { signal: AbortSignal; timedOut: () => boolean; done: () => void } {
@@ -110,7 +124,7 @@ async function request<T>(path: string, body: BodyInit, json: boolean, { signal,
     res = await fetch(BASE + path, {
       method: 'POST',
       body,
-      headers: json ? { 'content-type': 'application/json' } : undefined,
+      headers: { ...accessHeader(), ...(json ? { 'content-type': 'application/json' } : {}) },
       signal: t.signal,
     });
   } catch {

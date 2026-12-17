@@ -5,6 +5,7 @@ import multer from 'multer';
 import * as ai from '../../ai/src/index';
 import { Requests as R } from '../../ai/src/index';
 import { HttpError, body, errorHandler } from './errors';
+import { accessCode, cors } from './guards';
 import { fetchPosting, type Posting } from './posting/fetchPosting';
 import { MAX_FILE_BYTES, extractText } from './upload/extractText';
 
@@ -17,6 +18,12 @@ export interface AppOptions {
   rateLimitPerMin?: number;
   /** Reads a job link. Tests pass a fake so nothing touches the network. */
   fetchPosting?: (url: string) => Promise<Posting>;
+  /** Express "trust proxy": set to the number of proxies in front (1 on Render/Fly/Railway) so rate limits see real client IPs. */
+  trustProxy?: number | boolean;
+  /** Origins allowed to call the API cross-site, e.g. the browser extension. */
+  allowedOrigins?: string[];
+  /** When set, /api requests must send this in x-access-code. */
+  accessCode?: string;
 }
 
 const parse = <T extends R.z.ZodType>(schema: T, data: unknown): R.z.infer<T> => {
@@ -31,9 +38,13 @@ const route = <T extends R.z.ZodType>(schema: T, run: (input: R.z.infer<T>) => P
     res.json(await run(parse(schema, req.body)));
   };
 
-export function createApp({ ai: fns = ai, rateLimitPerMin = 20, fetchPosting: readPosting = (u) => fetchPosting(u) }: AppOptions = {}) {
+export function createApp({
+  ai: fns = ai, rateLimitPerMin = 20, fetchPosting: readPosting = (u) => fetchPosting(u),
+  trustProxy = false, allowedOrigins = [], accessCode: code,
+}: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', trustProxy);
   app.use((req, res, next) => {
     const id = randomUUID().slice(0, 8);
     const start = Date.now();
@@ -41,7 +52,9 @@ export function createApp({ ai: fns = ai, rateLimitPerMin = 20, fetchPosting: re
     res.on('finish', () => console.log(`[${id}] ${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms`));
     next();
   });
+  app.use('/api', cors(allowedOrigins));
   app.use(express.json({ limit: '200kb' }));
+  app.use('/api', accessCode(code));
 
   app.get('/api/health', (_req, res) => {
     const provider = process.env.LLM_PROVIDER ?? 'gemini';
