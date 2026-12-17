@@ -14,6 +14,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 export type Checks = [
   Assert<Same<Out<'parseResume'>, Api.ParseResumeResponse>>,
+  Assert<Same<Out<'extractRequirements'>, Api.ExtractRequirementsResponse>>,
   Assert<Same<Sent<Out<'analyzePosting'>>, Api.AnalyzePostingResponse>>,
   Assert<Same<Sent<Out<'chat'>>, Api.ChatResponse>>,
   Assert<Same<Sent<Out<'checkClaimsAI'>>, Api.CheckClaimsResponse>>,

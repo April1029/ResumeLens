@@ -1,5 +1,5 @@
 // Server-enforced rules from docs/api-contract.md "Ground rules". Deterministic: no model involved.
-import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../shared/types';
+import type { Fact, Gap, PostingRequirement, Requirement, ResumeDoc, Suggestion, Trim } from '../../shared/types';
 import type { ClaimWarning } from './schemas';
 
 export const STRONG_WORDS = ['led', 'lead', 'leading', 'leader', 'spearheaded', 'managed', 'architected', 'headed', 'directed', 'founded', 'expert', 'senior'];
@@ -152,6 +152,37 @@ export function sanitizeGapsAndTrims(gaps: Gap[], trims: Trim[], reqs: Requireme
 }
 
 export const LIMITS = { requirements: 12, suggestions: 14 } as const;
+
+type ModelReq = Omit<Requirement, 'resolvedBy' | 'needs' | 'fallback' | 'unlockedBy'>;
+
+/** extract-requirements output: drop empty and duplicate items, cap at the limit, renumber R1..Rn in order. */
+export function tidyExtractedRequirements(reqs: PostingRequirement[]): PostingRequirement[] {
+  const seen = new Set<string>();
+  return reqs
+    .map((r) => ({ ...r, text: r.text.replace(/^\s*[-•*]\s*/, '').trim(), short: r.short.trim() }))
+    .filter((r) => r.text && !seen.has(norm(r.text)) && seen.add(norm(r.text)))
+    .slice(0, LIMITS.requirements)
+    .map((r, i) => ({ id: `R${i + 1}`, text: r.text, short: r.short || r.text.split(/\s+/).slice(0, 3).join(' '), type: r.type }));
+}
+
+/**
+ * The user confirmed the requirement list before analysis. Keep exactly that list, in that order, with the
+ * user's text and type: drop anything the model added, and mark anything it skipped as not checked.
+ */
+export function mergeConfirmed(model: ModelReq[], confirmed: PostingRequirement[]): { reqs: ModelReq[]; notes: string[] } {
+  const notes: string[] = [];
+  const ids = new Set(confirmed.map((c) => c.id));
+  for (const m of model) if (!ids.has(m.id)) notes.push(`${m.id}: not in the confirmed list, dropped`);
+  const reqs = confirmed.map((c) => {
+    const m = model.find((x) => x.id === c.id);
+    if (!m) {
+      notes.push(`${c.id}: model skipped it, marked not checked`);
+      return { ...c, base: 'none' as const, evidence: [], note: 'Not checked this time. Compare again to check it.' };
+    }
+    return { ...m, id: c.id, text: c.text, short: c.short, type: c.type };
+  });
+  return { reqs, notes };
+}
 
 /** Next unused id like S-3 / P1.f given taken ids. */
 export function nextId(taken: Iterable<string>, prefix: string): string {

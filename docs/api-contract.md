@@ -7,6 +7,7 @@ All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`,
 | # | Endpoint | Replaces in the prototype | Used by |
 |---|---|---|---|
 | 1 | `POST /api/parse-resume` | `PARSED_FACTS`, `MASTER_DOC`, `PARSE_LOG` | Onboarding |
+| 2a | `POST /api/extract-requirements` | `REQUIREMENTS` on the "Check what we found" step | New tailoring |
 | 2 | `POST /api/analyze-posting` | `REQUIREMENTS`, `SUGGESTIONS`, `GAPS`, `TRIMS` | New tailoring |
 | 3 | `POST /api/chat` | `CHAT_SCRIPT`, `CHAT_FACT`, `CHAT_SUGGESTION` | Gap chat panel |
 | 4 | `POST /api/check-claims` | regex `checkClaims` in `lib/resume.ts` | Editing a suggestion |
@@ -72,6 +73,24 @@ File upload (PDF/DOCX to text) happens before this call. For now the client send
 
 ---
 
+## 2a. `POST /api/extract-requirements`
+
+Reads the posting only (no resume) so the user can check the requirements before anything is compared: switch required / nice-to-have, remove misreads. Fast model.
+
+**Request** `{ "postingText": "...", "company": "optional", "role": "optional" }`
+
+**Response `200`**
+
+```json
+{ "company": "Lumen Labs", "role": "Software Engineering Intern", "requirements": [ { "id": "R1", "text": "Experience building REST APIs", "short": "REST APIs", "type": "required" } ] }
+```
+
+- At most 12 requirements, ids `R1..Rn` in posting order, duplicates merged. Type `PostingRequirement` in `shared/types.ts`.
+- `company` / `role` are `""` when the posting doesn't say (the request's values win when given).
+- `400 invalid_input` when no requirements are found ("Check that the text is the job posting").
+
+The client sends the edited list to endpoint 2 as `requirements`.
+
 ## 2. `POST /api/analyze-posting` (core)
 
 Extracts requirements from the posting, matches each to evidence, drafts suggestions, and proposes gap options and lines to trim.
@@ -84,11 +103,14 @@ Extracts requirements from the posting, matches each to evidence, drafts suggest
   "company": "Lumen Labs",
   "role": "Software Engineering Intern, Summer 2027",
   "facts": [ /* Fact[]  the user's confirmed fact bank */ ],
-  "doc":   /* ResumeDoc  the version the user is tailoring from */ {}
+  "doc":   /* ResumeDoc  the version the user is tailoring from */ {},
+  "requirements": [ /* PostingRequirement[]  optional: the list the user confirmed after 2a */ ]
 }
 ```
 
 `company` and `role` are optional; if missing the server extracts them from the text.
+
+When `requirements` is sent (1 to 12, unique ids), the response's `requirements` are **exactly that list, in that order, with the user's `text`, `short` and `type`**; the model only decides `base`, `evidence` and `note`. The server enforces this: a requirement the model adds is dropped (with any suggestion that targets only it), and one it skips comes back as `base: "none"` with the note "Not checked this time. Compare again to check it." Without `requirements` the model extracts them itself, as before.
 
 **Response `200`**
 

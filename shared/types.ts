@@ -52,6 +52,9 @@ export interface Version {
   note?: string;
 }
 
+/** A requirement as read from the posting, before any comparison. The user checks these before analysis. */
+export type PostingRequirement = Pick<Requirement, 'id' | 'text' | 'short' | 'type'>;
+
 /** on = clear evidence on resume · clearer = on resume but weak · bank = only in fact bank · none = nothing yet */
 export type EvidenceState = 'on' | 'clearer' | 'bank' | 'none';
 

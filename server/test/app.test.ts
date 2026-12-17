@@ -10,7 +10,7 @@ console.error = () => {};
 
 const unused = async () => { throw new Error('not expected in this test'); };
 const fakeAi = (over: Partial<Ai> = {}): Ai => ({
-  parseResume: unused, analyzePosting: unused, chat: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
+  parseResume: unused, extractRequirements: unused, analyzePosting: unused, chat: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
   ...over,
 });
 const app = (over: Partial<Ai> = {}, rateLimitPerMin = 0) => createApp({ ai: fakeAi(over), rateLimitPerMin });
@@ -137,4 +137,24 @@ test('rate limit returns 429 rate_limited; fast claim checks are not counted', a
   const res = await request(a).post('/api/parse-resume').send({ resumeText: 'x' });
   assert.equal(res.status, 429);
   assert.equal(res.body.error.code, 'rate_limited');
+});
+
+test('extract-requirements passes the posting through', async () => {
+  let got: unknown;
+  const res = await request(app({ extractRequirements: async (i) => { got = i; return { company: 'Lumen Labs', role: 'Intern', requirements: [{ id: 'R1', text: 'Python', short: 'Python', type: 'required' }] }; } }))
+    .post('/api/extract-requirements').send({ postingText: 'We want Python.' });
+  assert.equal(res.status, 200);
+  assert.deepEqual(got, { postingText: 'We want Python.' });
+  assert.equal(res.body.requirements[0].id, 'R1');
+});
+
+test('analyze-posting accepts the confirmed requirement list and validates it', async () => {
+  let got: Parameters<Ai['analyzePosting']>[0] | undefined;
+  const a = app({ analyzePosting: async (i) => { got = i; return { company: '', role: '', requirements: [], suggestions: [], gaps: [], trims: [], notes: [] }; } });
+  const requirements = [{ id: 'R1', text: 'Python', short: 'Python', type: 'required' }];
+  assert.equal((await request(a).post('/api/analyze-posting').send({ postingText: 'x', facts: PARSED_FACTS, doc: MASTER_DOC, requirements })).status, 200);
+  assert.deepEqual(got?.requirements, requirements);
+  const bad = await request(a).post('/api/analyze-posting').send({ postingText: 'x', facts: PARSED_FACTS, doc: MASTER_DOC, requirements: [{ id: 'R1', text: 'Python', short: 'P', type: 'must' }] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error.message, /requirements/);
 });

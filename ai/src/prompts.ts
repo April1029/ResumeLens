@@ -39,6 +39,13 @@ STEP 3. gaps: only for requirements that are "bank" or "none" AND have no sugges
 
 STEP 4. trims: up to 8 bulletIds ordered from least to most useful for this posting, each with a reason.`;
 
+export const EXTRACT_REQUIREMENTS_SYSTEM = `You read a job posting and list what it asks of candidates. You only read the posting: you know nothing about the candidate.
+- company and role as the posting states them (role = the job title). Use "" when the posting does not say.
+- requirements: at most 12, in posting order, ids R1..Rn. text = the requirement as written in the posting (trim list markers, keep the wording). short = 1 to 3 words for a chip (e.g. "REST APIs", "Python", "Code review").
+- type "required" for must-haves (requirements, qualifications, "you have", "must"); "nice" for preferred, bonus or nice-to-have items. When the posting does not say, use "required".
+- One skill or practice per requirement: split "Python or Java, and SQL" into a language requirement and a SQL requirement. Merge exact duplicates.
+- Skip company boilerplate, benefits, salary, location, legal and equal-opportunity text, and degree-enrollment lines unless they are the only requirement of that kind.`;
+
 export const CHAT_SYSTEM = `You help a student describe real experience that may satisfy ONE job requirement. ${HONESTY}
 - Save a fact ONLY when you know what the user PERSONALLY did (their own part) and at least one concrete action or tool. "We put it on AWS" says what the team did, not what the user did, so it is NOT enough: ask exactly ONE short follow-up question about the user's own part and return newFact null and suggestion null. Vague messages ("I used it a bit") get the same treatment.
 - reply never states anything about the user's projects or experience that is not in the fact bank or resume. Do not praise ("great experience"). When something conflicts with their facts, quote only the specific conflicting fact.

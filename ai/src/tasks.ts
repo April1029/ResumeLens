@@ -1,11 +1,11 @@
 // The five endpoints from docs/api-contract.md as plain async functions. The backend only calls these.
 import type { z } from 'zod';
-import type { Fact, Requirement, ResumeDoc, Suggestion } from '../../shared/types';
+import type { Fact, PostingRequirement, Requirement, ResumeDoc, Suggestion } from '../../shared/types';
 import { generateJson } from './llm';
 import * as P from './prompts';
 import * as S from './schemas';
 import type { AnalyzeResult, ClaimWarning } from './schemas';
-import { LIMITS, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
+import { LIMITS, mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
 
 export class InputError extends Error {
   readonly code = 'invalid_input';
@@ -45,21 +45,45 @@ export async function parseResume(input: { resumeText: string }): Promise<{ fact
   return { facts, doc: out.doc, warnings };
 }
 
+// ---------- 2a. extract-requirements ----------
+/** Posting -> company, role and requirements, for the user to check before analysis. No resume involved. */
+export async function extractRequirements(input: { postingText: string; company?: string; role?: string }): Promise<{ company: string; role: string; requirements: PostingRequirement[] }> {
+  needText(input.postingText, 'Job posting');
+  const out = await generateJson({ name: 'extract_requirements', system: P.EXTRACT_REQUIREMENTS_SYSTEM, user: `JOB POSTING:\n${input.postingText}`, schema: S.ExtractRequirementsOutput, tier: 'fast', maxTokens: 3000 });
+  const requirements = tidyExtractedRequirements(out.requirements);
+  if (!requirements.length) throw new InputError('We could not find any requirements in this posting. Check that the text is the job posting.');
+  return { company: input.company || out.company.trim(), role: input.role || out.role.trim(), requirements };
+}
+
 // ---------- 2. analyze-posting ----------
-export async function analyzePosting(input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc }): Promise<AnalyzeResult> {
+export async function analyzePosting(input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] }): Promise<AnalyzeResult> {
   needText(input.postingText, 'Job posting');
   if (!input.facts.length) throw new InputError('The fact bank is empty.');
+  const confirmed = input.requirements;
+  if (confirmed) {
+    if (!confirmed.length) throw new InputError('Keep at least one requirement to compare.');
+    if (confirmed.length > LIMITS.requirements) throw new InputError(`Keep at most ${LIMITS.requirements} requirements.`);
+    if (new Set(confirmed.map((r) => r.id)).size !== confirmed.length) throw new InputError('Requirement ids must be unique.');
+  }
   const user = [
     `COMPANY: ${input.company ?? '(extract from posting)'}`,
     `ROLE: ${input.role ?? '(extract from posting)'}`,
     `JOB POSTING:\n${input.postingText}`,
+    ...(confirmed
+      ? [`CONFIRMED REQUIREMENTS (the user checked these). Use exactly these ids, text, short and type in STEP 1: do not add, drop, merge or reword any. Decide base, evidence and note for each:\n${JSON.stringify(confirmed)}`]
+      : []),
     `FACT BANK (cite these ids):\n${JSON.stringify(factsForPrompt(input.facts))}`,
     `RESUME (use these ids in op):\n${JSON.stringify(docForPrompt(input.doc))}`,
   ].join('\n\n');
   const out = await generateJson({ name: 'analyze_posting', system: P.ANALYZE_SYSTEM, user, schema: S.AnalyzeOutput, maxTokens: 16000 });
 
   const notes: string[] = [];
-  const modelReqs = out.requirements.slice(0, LIMITS.requirements);
+  let modelReqs = out.requirements.slice(0, LIMITS.requirements);
+  if (confirmed) {
+    const merged = mergeConfirmed(out.requirements, confirmed);
+    modelReqs = merged.reqs;
+    notes.push(...merged.notes);
+  }
   const reqIds = new Set(modelReqs.map((r) => r.id));
   const suggestions: Suggestion[] = [];
   const takenIds = new Set<string>();

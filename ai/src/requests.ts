@@ -13,12 +13,27 @@ const text = z.string();
 
 export const ParseResumeRequest = z.object({ resumeText: text });
 
+const PostingRequirementInput = z.object({
+  id: z.string().min(1).max(20),
+  text: z.string().min(1).max(500),
+  short: z.string().max(60),
+  type: z.enum(['required', 'nice']),
+});
+
+export const ExtractRequirementsRequest = z.object({
+  postingText: text,
+  company: z.string().max(200).optional(),
+  role: z.string().max(200).optional(),
+});
+
 export const AnalyzePostingRequest = z.object({
   postingText: text,
   company: z.string().max(200).optional(),
   role: z.string().max(200).optional(),
   facts,
   doc: ResumeDocSchema,
+  /** The list the user confirmed after extract-requirements. Omit to let the model extract requirements itself. */
+  requirements: z.array(PostingRequirementInput).max(12).optional(),
 });
 
 const RequirementInput = ModelRequirementSchema.extend({ resolvedBy: z.array(z.string()).default([]) });

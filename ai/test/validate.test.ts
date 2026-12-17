@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Fact } from '../../shared/types';
 import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../client/src/data/demo';
-import { checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
+import { mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];
 const byId = (ids: string[]) => ids.map((id) => facts.find((f) => f.id === id)!);
@@ -115,4 +115,41 @@ test('factRestatesUser rejects placeholders and numbers the user never said', ()
   assert.equal(factRestatesUser({ title: 'TA', details: ['About 30 students a week', 'about 200 students'] }, say), null);
   assert.match(factRestatesUser({ title: 'TA', details: ['Helped [number] students'] }, say) ?? '', /placeholder/);
   assert.match(factRestatesUser({ title: 'TA', details: ['Helped 50 students'] }, say) ?? '', /50/);
+});
+
+// ---------- extract-requirements / confirmed list ----------
+const req = (id: string, text: string, type: 'required' | 'nice' = 'required') => ({ id, text, short: text.split(' ')[0], type });
+
+test('tidyExtractedRequirements drops blanks and duplicates, strips markers, renumbers, caps at 12', () => {
+  const out = tidyExtractedRequirements([
+    req('R1', '- Python'), req('R7', '  '), req('R3', 'python'), req('R9', 'REST APIs', 'nice'),
+    ...Array.from({ length: 15 }, (_, i) => req(`X${i}`, `Skill ${i}`)),
+  ]);
+  assert.equal(out.length, 12);
+  assert.deepEqual(out.slice(0, 2), [{ id: 'R1', text: 'Python', short: '-', type: 'required' }, { id: 'R2', text: 'REST APIs', short: 'REST', type: 'nice' }]);
+  assert.deepEqual(out.map((r) => r.id), Array.from({ length: 12 }, (_, i) => `R${i + 1}`));
+});
+
+test('tidyExtractedRequirements fills an empty short from the text', () => {
+  assert.equal(tidyExtractedRequirements([{ id: 'R1', text: 'Experience with cloud platforms', short: ' ', type: 'nice' }])[0].short, 'Experience with cloud');
+});
+
+test('mergeConfirmed keeps the user list: their text and type, model judgment, nothing added', () => {
+  const model = [
+    { id: 'R1', text: 'Python (model reworded)', short: 'Py', type: 'nice' as const, base: 'on' as const, evidence: ['K-LANG'], note: 'On resume.' },
+    { id: 'R9', text: 'Invented by the model', short: 'X', type: 'required' as const, base: 'none' as const, evidence: [], note: '' },
+  ];
+  const confirmed = [req('R1', 'Python', 'required'), req('R4', 'Kubernetes', 'nice')];
+  const { reqs, notes } = mergeConfirmed(model, confirmed);
+  assert.deepEqual(reqs.map((r) => r.id), ['R1', 'R4']);
+  assert.deepEqual([reqs[0].text, reqs[0].type, reqs[0].base, reqs[0].evidence], ['Python', 'required', 'on', ['K-LANG']]);
+  assert.deepEqual([reqs[1].base, reqs[1].evidence], ['none', []]);
+  assert.match(reqs[1].note, /Not checked/);
+  assert.ok(notes.some((n) => n.startsWith('R9')) && notes.some((n) => n.startsWith('R4')));
+});
+
+test('confirmed list: a suggestion targeting a dropped requirement is dropped by sanitizeSuggestion', () => {
+  const s = SUGGESTIONS[0];
+  const r = sanitizeSuggestion({ ...s, reqIds: ['R99'] }, { ...ctx, reqIds: new Set(['R1']) });
+  assert.equal(r.ok, false);
 });

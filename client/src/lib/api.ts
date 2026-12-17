@@ -1,9 +1,11 @@
 // Typed calls to the ResumeLens server (docs/api-contract.md). Screens use these in place of data/demo.ts.
 // In development Vite forwards /api to server/ (see vite.config.ts).
-import type { EvidenceState, Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../types';
+import type { EvidenceState, Fact, Gap, PostingRequirement, Requirement, ResumeDoc, Suggestion, Trim } from '../types';
 
 // ---------- response types (the contract) ----------
 export interface ParseResumeResponse { facts: Fact[]; doc: ResumeDoc; warnings: string[] }
+
+export interface ExtractRequirementsResponse { company: string; role: string; requirements: PostingRequirement[] }
 
 export interface AnalyzePostingResponse {
   company: string;
@@ -149,8 +151,15 @@ const post = <T>(path: string, payload: unknown, opts: CallOptions = {}) => requ
 export const parseResume = (input: { resumeText: string }, opts?: CallOptions) =>
   post<ParseResumeResponse>('/parse-resume', input, { timeoutMs: 120_000, ...opts });
 
-/** 2. Posting -> requirements, evidence, suggestions, gaps and trims. The slow one: show progress. */
-export const analyzePosting = (input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc }, opts?: CallOptions) =>
+/** 2a. Posting -> company, role and requirements, for the "Check what we found" step. Fast. */
+export const extractRequirements = (input: { postingText: string; company?: string; role?: string }, opts?: CallOptions) =>
+  post<ExtractRequirementsResponse>('/extract-requirements', input, { timeoutMs: 60_000, ...opts });
+
+/**
+ * 2. Posting -> evidence, suggestions, gaps and trims. Pass `requirements` as the user confirmed them
+ * (after extractRequirements); the response keeps exactly that list. The slow one: show progress.
+ */
+export const analyzePosting = (input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] }, opts?: CallOptions) =>
   post<AnalyzePostingResponse>('/analyze-posting', input, { timeoutMs: 180_000, ...opts });
 
 /** 3. One turn of the gap chat. May return a new fact and a suggestion that cites it. */

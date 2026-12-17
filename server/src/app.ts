@@ -10,7 +10,7 @@ import { fetchPosting, type Posting } from './posting/fetchPosting';
 import { MAX_FILE_BYTES, extractText } from './upload/extractText';
 
 /** The ai/ functions the routes call. Tests pass fakes so no model is called. */
-export type Ai = Pick<typeof ai, 'parseResume' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
+export type Ai = Pick<typeof ai, 'parseResume' | 'extractRequirements' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
 
 export interface AppOptions {
   ai?: Ai;
@@ -76,6 +76,7 @@ export function createApp({
 
   // `notes` (what the validators dropped or fixed) are for logs and the golden test, not for the browser.
   app.post('/api/parse-resume', route(R.ParseResumeRequest, (i) => fns.parseResume(i)));
+  app.post('/api/extract-requirements', route(R.ExtractRequirementsRequest, (i) => fns.extractRequirements(i)));
   app.post('/api/analyze-posting', route(R.AnalyzePostingRequest, async (i) => {
     const { notes: _notes, ...out } = await fns.analyzePosting(i);
     return out;
