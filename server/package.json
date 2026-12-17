@@ -20,6 +20,7 @@
     "mammoth": "^1.13.1",
     "multer": "^2.5.0",
     "pg": "^8.23.1",
+    "tsx": "^4.23.16",
     "unpdf": "^3.1.0"
   },
   "devDependencies": {
@@ -29,7 +30,6 @@
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
     "supertest": "^7.3.2",
-    "tsx": "^4.23.16",
     "typescript": "~5.6.2"
   }
 }

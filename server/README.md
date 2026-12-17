@@ -57,7 +57,24 @@ try {
 - Each model attempt times out after 30 s (fast tier) or 90 s (smart tier); `LLM_TIMEOUT_MS` overrides both.
 - Logs carry a request id, route, status, duration and error code. Request bodies and resume text are never logged (ground rule 6).
 
+## Deploy
+One Docker image (`Dockerfile` at the repo root) builds the client and runs the server, which serves both the page and `/api` on `$PORT`.
+
+- **Render:** New > Blueprint, then pick this repo. `render.yaml` creates the web service and a PostgreSQL database and connects them. After the first deploy, set `GEMINI_API_KEY` in the dashboard, plus `ACCESS_CODE` if only testers should get in.
+- **Any Docker host (Fly, Railway, a VM):** `docker build -t resumelens .`, then run the image with `GEMINI_API_KEY`, `DATABASE_URL`, `TRUST_PROXY=1` (behind the host's proxy) and `NODE_ENV=production` (the image sets this).
+- **Before inviting testers:** set a monthly spending cap on the Gemini key in Google AI Studio. Check Google's current terms on whether free-tier requests may be used to improve their products, and use a paid key for real resumes if so.
+
+| Variable | Purpose |
+|---|---|
+| `GEMINI_API_KEY` | Required for the AI routes |
+| `DATABASE_URL` | PostgreSQL. Without it, data goes to `DATA_DIR`, which most hosts wipe on deploy |
+| `TRUST_PROXY` | `1` behind a host's proxy, so per-IP limits see real client IPs |
+| `ACCESS_CODE` | Optional shared code for a private test site |
+| `ALLOWED_ORIGINS` | Optional, e.g. the browser extension's origin |
+| `RATE_LIMIT_PER_MIN`, `LLM_TIMEOUT_MS`, `DATABASE_SSL`, `STATIC_DIR` | Optional tuning, see `.env.example` |
+
 ## Tests
 ```bash
-npm run typecheck && npm test   # fake ai/ and fake network; no model or internet calls
+npm run typecheck && npm test   # fake ai/ and fake network, in-memory database; no model or internet calls
+TEST_DATABASE_URL=postgres://… npx tsx --test test/account.test.ts   # same account tests on a real, throwaway PostgreSQL
 ```

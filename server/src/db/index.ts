@@ -16,15 +16,36 @@ export interface Db {
 }
 
 export async function openDb(opts: { url?: string; dir?: string } = {}): Promise<Db> {
-  const db = opts.url ? postgres(opts.url) : await pglite(opts.dir);
+  const db = opts.url ? await postgres(opts.url) : await pglite(opts.dir);
   await migrate(db);
   return db;
 }
 
-function postgres(url: string): Db {
-  // Hosted Postgres (Render, Neon, Supabase) needs TLS; a local database usually doesn't.
-  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
-  const pool = new pg.Pool({ connectionString: url, ssl: local || /sslmode=disable/.test(url) ? undefined : { rejectUnauthorized: false }, max: 5 });
+/**
+ * TLS: DATABASE_SSL=true|false forces it. Otherwise local databases go without, and hosted ones try TLS
+ * first and fall back to plain if the server doesn't offer it (some hosts' private networks don't).
+ */
+async function postgres(url: string): Promise<Db> {
+  const forced = process.env.DATABASE_SSL;
+  const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url) || /sslmode=disable/.test(url);
+  const tls = forced ? forced === 'true' : !local;
+  try {
+    return await postgresPool(url, tls);
+  } catch (e) {
+    if (tls && !forced && /does not support SSL/i.test(String((e as Error).message))) return postgresPool(url, false);
+    throw e;
+  }
+}
+
+async function postgresPool(url: string, tls: boolean): Promise<Db> {
+  // rejectUnauthorized: false because managed hosts often use certificates not in Node's store; traffic is still encrypted.
+  const pool = new pg.Pool({ connectionString: url, ssl: tls ? { rejectUnauthorized: false } : undefined, max: 5 });
+  try {
+    await pool.query('SELECT 1');
+  } catch (e) {
+    await pool.end().catch(() => {});
+    throw e;
+  }
   const query: Query = async (sql, params) => (await pool.query(sql, params as unknown[])).rows;
   return {
     kind: 'postgres',
