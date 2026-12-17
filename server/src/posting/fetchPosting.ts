@@ -1,4 +1,4 @@
-// POST /api/fetch-posting: turn a job link into posting text. Known boards (Greenhouse, Lever, Ashby) go
+// POST /api/fetch-posting: turn a job link into posting text. Known boards (Greenhouse, Lever, Ashby, Workday, SmartRecruiters) go
 // through their public JSON APIs; other sites are read as HTML (schema.org JobPosting first, then page text).
 // Sites that block reading are not fetched at all, so the client can show the paste box at once.
 import { HttpError } from '../errors';
@@ -7,7 +7,7 @@ import { FetchError, safeGet, type GetOptions, type GetResult } from './safeGet'
 
 export interface Posting {
   url: string;
-  source: 'greenhouse' | 'lever' | 'ashby' | 'page';
+  source: 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'smartrecruiters' | 'page';
   company?: string;
   role?: string;
   text: string;
@@ -60,7 +60,16 @@ export async function fetchPosting(rawUrl: string, get: Getter = safeGet): Promi
 
 async function getJson(get: Getter, url: string): Promise<unknown> {
   // Fixed, trusted API hosts; a whole Ashby board can be several MB.
-  const r = await get(url, { maxBytes: 15_000_000, timeoutMs: 12_000, accept: 'application/json' });
+  const opts = { maxBytes: 15_000_000, timeoutMs: 12_000, accept: 'application/json' };
+  let r: GetResult;
+  try {
+    r = await get(url, opts);
+  } catch (e) {
+    // Workday answers a first request with 429 and accepts the next one; retry once after a short pause.
+    if (!(e instanceof FetchError && e.status === 429)) throw e;
+    await new Promise((res) => setTimeout(res, 800));
+    r = await get(url, opts);
+  }
   try { return JSON.parse(r.body); } catch { throw new FetchError('network', 'The job board returned something unexpected.'); }
 }
 
@@ -94,6 +103,28 @@ async function fromBoardApi(u: URL, get: Getter): Promise<Omit<Posting, 'url' | 
     const text = j.descriptionPlain ? tidy(j.descriptionPlain) : htmlToText(j.descriptionHtml ?? '');
     return { source: 'ashby', company: titleCase(parts[0]), role: j.title?.trim(), text: withTitle(j.title?.trim(), text) };
   }
+
+  // Workday: {tenant}.wd{n}.myworkdayjobs.com/[en-US/]{site}/job/{path} and wd{n}.myworkdaysite.com/[en-US/]recruiting/{tenant}/{site}/job/{path}.
+  // The page is built by JavaScript, but the same path under /wday/cxs/{tenant}/{site}/ returns the job as JSON.
+  const wd = workdayApi(host, parts);
+  if (wd) {
+    const j = await getJson(get, wd.api) as { jobPostingInfo?: { title?: string; jobDescription?: string } };
+    const info = j.jobPostingInfo;
+    if (!info?.jobDescription) throw new FetchError('http_status', 'Job not found.', 404);
+    // hiringOrganization is often a legal entity ("ADIR-Adobe Systems Software Ireland Limited"); the tenant reads better.
+    return { source: 'workday', company: titleCase(wd.tenant), role: info.title, text: withTitle(info.title, htmlToText(info.jobDescription)) };
+  }
+
+  // jobs.smartrecruiters.com/{company}/{id}-{slug}
+  if (host === 'jobs.smartrecruiters.com' && parts.length >= 2 && /^\d+/.test(parts[1])) {
+    const id = parts[1].match(/^\d+/)![0];
+    const j = await getJson(get, `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(parts[0])}/postings/${id}`) as {
+      name?: string; company?: { name?: string }; jobAd?: { sections?: Record<string, { title?: string; text?: string }> };
+    };
+    const sections = Object.values(j.jobAd?.sections ?? {}).filter((s) => s.text)
+      .map((s) => `${tidy(s.title ?? '')}\n${htmlToText(s.text ?? '')}`.trim()).join('\n\n');
+    return { source: 'smartrecruiters', company: j.company?.name || titleCase(parts[0]), role: j.name, text: withTitle(j.name, tidy(sections)) };
+  }
   return null;
 }
 
@@ -109,6 +140,18 @@ async function fromPage(u: URL, get: Getter): Promise<Omit<Posting, 'url' | 'tru
   // Pages built in the browser (JavaScript) arrive nearly empty.
   if (text.length < MIN_TEXT) throw unreadable(`We couldn't read ${u.hostname}. Some sites block automatic reading.`);
   return { source: 'page', company: ld?.company, role: ld?.title ?? pageTitle(r.body), text };
+}
+
+function workdayApi(host: string, parts: string[]): { api: string; tenant: string } | null {
+  const p = /^[a-z]{2}-[A-Z]{2}$/.test(parts[0] ?? '') ? parts.slice(1) : parts; // optional locale such as en-US
+  const sub = /^([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com$/.exec(host);
+  if (sub && p[1] === 'job' && p.length > 2) {
+    return { tenant: sub[1], api: `https://${host}/wday/cxs/${sub[1]}/${p[0]}/${p.slice(1).map(encodeURIComponent).join('/')}` };
+  }
+  if (/^wd\d+\.myworkdaysite\.com$/.test(host) && p[0] === 'recruiting' && p[3] === 'job' && p.length > 4) {
+    return { tenant: p[1], api: `https://${host}/wday/cxs/${p[1]}/${p[2]}/${p.slice(3).map(encodeURIComponent).join('/')}` };
+  }
+  return null;
 }
 
 /** Some feeds escape their HTML twice (`&lt;p&gt;`); turn that back into markup before converting. */

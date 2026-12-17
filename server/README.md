@@ -27,7 +27,7 @@ Without a key the server still starts. `GET /api/health` reports `keyConfigured:
 | `POST /api/fetch-posting` | `src/posting/` | Job link to text. No model call |
 | `POST /api/extract-text` | `src/upload/` | PDF, DOCX or text upload to text. No model call |
 
-`fetch-posting` reads Greenhouse, Lever and Ashby through their public JSON APIs, and other sites through their schema.org `JobPosting` data or, failing that, the page text. It doesn't contact known blocking sites (LinkedIn, Indeed, Handshake, Glassdoor, …) at all; it answers `422 posting_blocked`, so the client can show the paste box straight away. Every request, redirects included, must resolve to a public IP address. This is checked in the socket's own DNS lookup, and custom ports, credentials in the URL and non-http schemes are refused, so the endpoint can't be used to reach internal services.
+`fetch-posting` reads Greenhouse, Lever, Ashby, Workday and SmartRecruiters through their public JSON endpoints, and other sites through their schema.org `JobPosting` data or, failing that, the page text. It doesn't contact known blocking sites (LinkedIn, Indeed, Handshake, Glassdoor, …) at all; it answers `422 posting_blocked`, so the client can show the paste box straight away. Every request, redirects included, must resolve to a public IP address. This is checked in the socket's own DNS lookup, and custom ports, credentials in the URL and non-http schemes are refused, so the endpoint can't be used to reach internal services.
 
 `extract-text` keeps the file in memory only (5 MB, 20 PDF pages at most) and detects the type from the file's bytes, not its name.
 

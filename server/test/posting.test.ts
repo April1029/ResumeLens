@@ -100,6 +100,41 @@ test('Ashby link finds the job on the board; a missing job reads as closed', asy
   await rejectsWith(fetchPosting('https://jobs.ashbyhq.com/lumen/gone', get), 422, 'posting_unreadable');
 });
 
+test('Workday link (with or without locale) uses the CXS JSON endpoint; company from the tenant', async () => {
+  const api = 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/job/Boston/SWE-Intern_R123';
+  const get = fakeGet({ [api]: JSON.stringify({ jobPostingInfo: { title: 'SWE Intern', jobDescription: '<p>Build APIs</p><ul><li>Python</li></ul>' }, hiringOrganization: { name: 'ACME-Legal Entity LLC' } }) });
+  for (const url of ['https://acme.wd5.myworkdayjobs.com/en-US/External/job/Boston/SWE-Intern_R123', 'https://acme.wd5.myworkdayjobs.com/External/job/Boston/SWE-Intern_R123']) {
+    const p = await fetchPosting(url, get);
+    assert.deepEqual([p.source, p.company, p.role, p.text], ['workday', 'Acme', 'SWE Intern', 'SWE Intern\n\nBuild APIs\n\n- Python']);
+  }
+  const site = fakeGet({ 'https://wd3.myworkdaysite.com/wday/cxs/acme/Careers/job/Remote/Data_R9': JSON.stringify({ jobPostingInfo: { title: 'Data', jobDescription: '<p>Do data</p>' } }) });
+  assert.equal((await fetchPosting('https://wd3.myworkdaysite.com/recruiting/acme/Careers/job/Remote/Data_R9', site)).role, 'Data');
+});
+
+test('board APIs: one retry after a 429 (Workday rejects the first request)', async () => {
+  let calls = 0;
+  const get: Getter = async (url) => {
+    if (++calls === 1) throw new FetchError('http_status', 'HTTP 429', 429);
+    return { url, status: 200, contentType: 'application/json', body: JSON.stringify({ jobPostingInfo: { title: 'T', jobDescription: '<p>D</p>' } }) };
+  };
+  assert.equal((await fetchPosting('https://acme.wd1.myworkdayjobs.com/Ext/job/X/T_R1', get)).role, 'T');
+  assert.equal(calls, 2);
+  const always429: Getter = async () => { throw new FetchError('http_status', 'HTTP 429', 429); };
+  await rejectsWith(fetchPosting('https://acme.wd1.myworkdayjobs.com/Ext/job/X/T_R1', always429), 422, 'posting_unreadable');
+});
+
+test('SmartRecruiters link joins the job ad sections', async () => {
+  const get = fakeGet({
+    'https://api.smartrecruiters.com/v1/companies/Acme/postings/7440001': JSON.stringify({
+      name: 'Backend Intern', company: { name: 'Acme Corp' },
+      jobAd: { sections: { companyDescription: { title: 'Company Description', text: '<p>We make tools.</p>' }, qualifications: { title: 'Qualifications', text: '<ul><li>SQL</li></ul>' }, empty: { title: 'Other' } } },
+    }),
+  });
+  const p = await fetchPosting('https://jobs.smartrecruiters.com/Acme/7440001-backend-intern', get);
+  assert.deepEqual([p.source, p.company, p.role], ['smartrecruiters', 'Acme Corp', 'Backend Intern']);
+  assert.equal(p.text, 'Backend Intern\n\nCompany Description\nWe make tools.\n\nQualifications\n- SQL');
+});
+
 test('other sites: JSON-LD JobPosting first, then page text', async () => {
   const ld = `<html><script type="application/ld+json">{"@type":"JobPosting","title":"SWE","hiringOrganization":"Acme","description":"&lt;p&gt;${LONG}&lt;/p&gt;"}</script><body>menu</body></html>`;
   const p1 = await fetchPosting('https://careers.acme.com/1', fakeGet({ 'https://careers.acme.com/1': ld }));

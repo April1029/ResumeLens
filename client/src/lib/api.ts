@@ -34,7 +34,7 @@ export interface ExtractFactResponse { facts: Fact[] }
 
 export interface FetchPostingResponse {
   url: string;
-  source: 'greenhouse' | 'lever' | 'ashby' | 'page';
+  source: 'greenhouse' | 'lever' | 'ashby' | 'workday' | 'smartrecruiters' | 'page';
   company?: string;
   role?: string;
   text: string;

@@ -324,12 +324,13 @@ Turns a job link into posting text. No model call. The client then sends `text` 
 **Response `200`**
 
 ```json
-{ "url": "https://...", "source": "greenhouse | lever | ashby | page", "company": "Lumen Labs", "role": "Software Engineering Intern", "text": "...", "truncated": false }
+{ "url": "https://...", "source": "greenhouse | lever | ashby | workday | smartrecruiters | page", "company": "Lumen Labs", "role": "Software Engineering Intern", "text": "...", "truncated": false }
 ```
 
 - `company` and `role` may be missing (some pages don't state them). The user can still edit both.
 - `truncated` is `true` when the text was cut to 30,000 characters.
 - `422 posting_blocked`: a site known to block reading (LinkedIn, Indeed, Handshake, Glassdoor, Wellfound, ZipRecruiter). Nothing is fetched. The client shows the paste box and keeps the link.
+- Readers: Greenhouse, Lever, Ashby, Workday (`*.myworkdayjobs.com`, `*.myworkdaysite.com`) and SmartRecruiters through their public JSON endpoints; any other site through its schema.org `JobPosting` data, then page text.
 - `422 posting_unreadable`: the site couldn't be read, the page has almost no text (built by JavaScript), or the posting is gone. `retryable` is `true` only for timeouts and server errors.
 - `400 invalid_input`: not an http(s) link, or it points at a private address or a custom port.
 
