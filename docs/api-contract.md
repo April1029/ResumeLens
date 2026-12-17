@@ -165,6 +165,17 @@ Placeholders: if a number would help but is not in the facts, use `[number]` in 
 
 **Limits:** at most 12 requirements and 14 suggestions. Target response time under 20 seconds; the client shows progress while waiting.
 
+**Progress (optional):** send `Accept: text/event-stream` to get server-sent events instead of one JSON body:
+
+```
+event: progress   data: {"stage":"reading"}     then "comparing" (the model call), then "checking" (server rules)
+: ping            (every 10 s, keeps proxies from closing the connection)
+event: result     data: { ...the 200 response above... }
+event: error      data: {"status":502,"error":{"code":"model_output_invalid","message":"...","retryable":true}}
+```
+
+A malformed request is still rejected before the stream starts, as a normal JSON error. In the client: `analyzePosting(input, { onProgress })`.
+
 ---
 
 ## 3. `POST /api/chat`

@@ -22,6 +22,7 @@ export type Checks = [
   Assert<Same<Out<'extractFact'>, Api.ExtractFactResponse>>,
   Assert<Same<Posting, Api.FetchPostingResponse>>,
   Assert<Same<ExtractedText, Api.ExtractTextResponse>>,
+  Assert<Same<import('../../ai/src/index').AnalyzeStage, Api.AnalyzeStage>>,
   // Every code the server can send is one the client knows.
   Assert<import('../src/errors').ErrorCode extends Api.ApiErrorCode ? true : false>,
 ];

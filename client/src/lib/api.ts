@@ -100,11 +100,14 @@ const ACCESS_KEY = 'resumelens.accessCode';
 
 /** Test deployments may require a shared access code. Stored in this browser only. */
 export function setAccessCode(code: string | null) {
-  if (code) localStorage.setItem(ACCESS_KEY, code);
-  else localStorage.removeItem(ACCESS_KEY);
+  try {
+    if (code) localStorage.setItem(ACCESS_KEY, code);
+    else localStorage.removeItem(ACCESS_KEY);
+  } catch { /* storage unavailable: the code can't be remembered */ }
 }
 const accessHeader = (): Record<string, string> => {
-  const code = typeof localStorage === 'undefined' ? null : localStorage.getItem(ACCESS_KEY);
+  let code: string | null = null;
+  try { code = localStorage.getItem(ACCESS_KEY); } catch { /* storage unavailable (private mode, tests): no code */ }
   return code ? { 'x-access-code': code } : {};
 };
 
@@ -137,14 +140,69 @@ async function request<T>(path: string, body: BodyInit, json: boolean, { signal,
   }
   t.done();
   const data: unknown = await res.json().catch(() => null);
-  if (!res.ok) {
-    const err = (data as { error?: { code?: ApiErrorCode; message?: string; retryable?: boolean } } | null)?.error;
-    throw new ApiError(err?.code ?? 'internal_error', err?.message ?? `Request failed (${res.status}).`, res.status, err?.retryable ?? res.status >= 500);
-  }
+  if (!res.ok) throw toApiError(res.status, data);
   return data as T;
 }
 
 const post = <T>(path: string, payload: unknown, opts: CallOptions = {}) => request<T>(path, JSON.stringify(payload), true, opts);
+
+const toApiError = (status: number, data: unknown) => {
+  const err = (data as { error?: { code?: ApiErrorCode; message?: string; retryable?: boolean } } | null)?.error;
+  return new ApiError(err?.code ?? 'internal_error', err?.message ?? `Request failed (${status}).`, status, err?.retryable ?? status >= 500);
+};
+
+/**
+ * POST and read server-sent events: `progress` events go to onProgress, then one `result` or `error`.
+ * Errors found before the stream starts (bad input, rate limit) arrive as a normal JSON error response.
+ */
+async function postStream<T>(path: string, payload: unknown, onProgress: (stage: string) => void, { signal, timeoutMs = 30_000 }: CallOptions): Promise<T> {
+  const t = withTimeout(signal, timeoutMs);
+  const fail = () => {
+    if (t.timedOut()) return new ApiError('timeout', 'The request took too long.', 0, true);
+    if (signal?.aborted) return new ApiError('aborted', 'Cancelled.');
+    return new ApiError('network', 'Could not reach the server.', 0, true);
+  };
+  try {
+    let res: Response;
+    try {
+      res = await fetch(BASE + path, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { ...accessHeader(), 'content-type': 'application/json', accept: 'text/event-stream' },
+        signal: t.signal,
+      });
+    } catch {
+      throw fail();
+    }
+    if (!res.ok || !res.headers.get('content-type')?.includes('text/event-stream') || !res.body) {
+      throw toApiError(res.status, await res.json().catch(() => null));
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try { chunk = await reader.read(); } catch { throw fail(); }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let cut: number;
+      while ((cut = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (!event || data === undefined) continue; // ping comments
+        const parsed: unknown = JSON.parse(data);
+        if (event === 'progress') onProgress((parsed as { stage: string }).stage);
+        else if (event === 'result') return parsed as T;
+        else if (event === 'error') throw toApiError((parsed as { status: number }).status, parsed);
+      }
+    }
+    throw new ApiError('network', 'The connection closed before the analysis finished.', 0, true);
+  } finally {
+    t.done();
+  }
+}
 
 // ---------- endpoints ----------
 /** 1. Resume text -> fact bank + structured master resume. */
@@ -159,8 +217,17 @@ export const extractRequirements = (input: { postingText: string; company?: stri
  * 2. Posting -> evidence, suggestions, gaps and trims. Pass `requirements` as the user confirmed them
  * (after extractRequirements); the response keeps exactly that list. The slow one: show progress.
  */
-export const analyzePosting = (input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] }, opts?: CallOptions) =>
-  post<AnalyzePostingResponse>('/analyze-posting', input, { timeoutMs: 180_000, ...opts });
+export type AnalyzeStage = 'reading' | 'comparing' | 'checking';
+export function analyzePosting(
+  input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] },
+  opts: CallOptions & { /** Pass to get stage updates while the analysis runs (streams the response). */ onProgress?: (stage: AnalyzeStage) => void } = {},
+) {
+  const { onProgress, ...rest } = opts;
+  const o = { timeoutMs: 180_000, ...rest };
+  return onProgress
+    ? postStream<AnalyzePostingResponse>('/analyze-posting', input, (s) => onProgress(s as AnalyzeStage), o)
+    : post<AnalyzePostingResponse>('/analyze-posting', input, o);
+}
 
 /** 3. One turn of the gap chat. May return a new fact and a suggestion that cites it. */
 export const chat = (

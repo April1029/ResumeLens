@@ -6,6 +6,7 @@ import * as ai from '../../ai/src/index';
 import { Requests as R } from '../../ai/src/index';
 import { HttpError, body, errorHandler } from './errors';
 import { accessCode, cors } from './guards';
+import { stream, wantsStream } from './sse';
 import { fetchPosting, type Posting } from './posting/fetchPosting';
 import { MAX_FILE_BYTES, extractText } from './upload/extractText';
 
@@ -77,10 +78,16 @@ export function createApp({
   // `notes` (what the validators dropped or fixed) are for logs and the golden test, not for the browser.
   app.post('/api/parse-resume', route(R.ParseResumeRequest, (i) => fns.parseResume(i)));
   app.post('/api/extract-requirements', route(R.ExtractRequirementsRequest, (i) => fns.extractRequirements(i)));
-  app.post('/api/analyze-posting', route(R.AnalyzePostingRequest, async (i) => {
-    const { notes: _notes, ...out } = await fns.analyzePosting(i);
-    return out;
-  }));
+  // JSON by default; with `Accept: text/event-stream`, progress events then the result (see sse.ts).
+  app.post('/api/analyze-posting', async (req, res) => {
+    const input = parse(R.AnalyzePostingRequest, req.body);
+    const run = async (onProgress?: (stage: string) => void) => {
+      const { notes: _notes, ...out } = await fns.analyzePosting(input, { onProgress });
+      return out;
+    };
+    if (wantsStream(req)) await stream(req, res, run);
+    else res.json(await run());
+  });
   app.post('/api/chat', route(R.ChatRequest, async (i) => {
     const { notes: _notes, ...out } = await fns.chat(i);
     return out;

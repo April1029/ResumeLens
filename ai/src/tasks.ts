@@ -56,7 +56,12 @@ export async function extractRequirements(input: { postingText: string; company?
 }
 
 // ---------- 2. analyze-posting ----------
-export async function analyzePosting(input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] }): Promise<AnalyzeResult> {
+export type AnalyzeStage = 'reading' | 'comparing' | 'checking';
+export async function analyzePosting(
+  input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc; requirements?: PostingRequirement[] },
+  opts: { onProgress?: (stage: AnalyzeStage) => void } = {},
+): Promise<AnalyzeResult> {
+  opts.onProgress?.('reading');
   needText(input.postingText, 'Job posting');
   if (!input.facts.length) throw new InputError('The fact bank is empty.');
   const confirmed = input.requirements;
@@ -75,8 +80,10 @@ export async function analyzePosting(input: { postingText: string; company?: str
     `FACT BANK (cite these ids):\n${JSON.stringify(factsForPrompt(input.facts))}`,
     `RESUME (use these ids in op):\n${JSON.stringify(docForPrompt(input.doc))}`,
   ].join('\n\n');
+  opts.onProgress?.('comparing');
   const out = await generateJson({ name: 'analyze_posting', system: P.ANALYZE_SYSTEM, user, schema: S.AnalyzeOutput, maxTokens: 16000 });
 
+  opts.onProgress?.('checking');
   const notes: string[] = [];
   let modelReqs = out.requirements.slice(0, LIMITS.requirements);
   if (confirmed) {

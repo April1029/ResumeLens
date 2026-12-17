@@ -1,4 +1,4 @@
-import type { ErrorRequestHandler } from 'express';
+import type { ErrorRequestHandler, Request, Response } from 'express';
 import { InputError, ModelError } from '../../ai/src/index';
 
 export type ErrorCode = 'invalid_input' | 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout' | 'not_found' | 'internal_error'
@@ -17,6 +17,11 @@ export const body = (code: ErrorCode, message: string, retryable: boolean) => ({
 
 /** Maps errors to the contract's error shape. Logs codes and provider status only, never request text (rule 6). */
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
+  const { status, body: out } = toErrorBody(err, req, res);
+  res.status(status).json(out);
+};
+
+export function toErrorBody(err: unknown, req: Request, res: Response): { status: number; body: ReturnType<typeof body> } {
   let status: number, code: ErrorCode, message: string, retryable: boolean;
   if (err instanceof HttpError) ({ status, code, message, retryable } = err);
   else if (err instanceof InputError) [status, code, message, retryable] = [400, 'invalid_input', err.message, false];
@@ -31,5 +36,5 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   const detail = status >= 500 ? ` cause=${cause?.name ?? (err as Error)?.name ?? '?'}${cause?.status ? `/${cause.status}` : ''}` : '';
   console.error(`[${res.locals.requestId ?? '-'}] ${req.method} ${req.path} -> ${status} ${code}${detail}`);
   if (status === 500 && process.env.NODE_ENV !== 'production') console.error(err);
-  res.status(status).json(body(code, message, retryable));
-};
+  return { status, body: body(code, message, retryable) };
+}

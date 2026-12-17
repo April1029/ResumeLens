@@ -18,7 +18,8 @@ Without a key the server still starts. `GET /api/health` reports `keyConfigured:
 |---|---|---|
 | `GET /api/health` | | `{ ok, provider, keyConfigured }` |
 | `POST /api/parse-resume` | `parseResume` | |
-| `POST /api/analyze-posting` | `analyzePosting` | `notes` removed from the response |
+| `POST /api/extract-requirements` | `extractRequirements` | |
+| `POST /api/analyze-posting` | `analyzePosting` | `notes` removed. Optional `requirements` (the confirmed list). `Accept: text/event-stream` streams progress (`src/sse.ts`) |
 | `POST /api/chat` | `chat` | `history`, `existingSuggestionIds`, `requirement.resolvedBy` default to `[]`; `notes` removed |
 | `POST /api/check-claims` | `checkClaimsAI` | `mode`: `fast` (rules only) or `full` (default) |
 | `POST /api/detail-questions` | `detailQuestions` | `facts` must not be empty |
