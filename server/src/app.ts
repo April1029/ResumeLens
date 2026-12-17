@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import * as ai from '../../ai/src/index';
 import { Requests as R } from '../../ai/src/index';
 import { HttpError, body, errorHandler } from './errors';
+import { fetchPosting, type Posting } from './posting/fetchPosting';
 
 /** The ai/ functions the routes call. Tests pass fakes so no model is called. */
 export type Ai = Pick<typeof ai, 'parseResume' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
@@ -12,6 +13,8 @@ export interface AppOptions {
   ai?: Ai;
   /** Model-calling requests per minute per IP. 0 turns the limit off. */
   rateLimitPerMin?: number;
+  /** Reads a job link. Tests pass a fake so nothing touches the network. */
+  fetchPosting?: (url: string) => Promise<Posting>;
 }
 
 const parse = <T extends R.z.ZodType>(schema: T, data: unknown): R.z.infer<T> => {
@@ -26,7 +29,7 @@ const route = <T extends R.z.ZodType>(schema: T, run: (input: R.z.infer<T>) => P
     res.json(await run(parse(schema, req.body)));
   };
 
-export function createApp({ ai: fns = ai, rateLimitPerMin = 20 }: AppOptions = {}) {
+export function createApp({ ai: fns = ai, rateLimitPerMin = 20, fetchPosting: readPosting = (u) => fetchPosting(u) }: AppOptions = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -72,6 +75,12 @@ export function createApp({ ai: fns = ai, rateLimitPerMin = 20 }: AppOptions = {
   }));
   app.post('/api/detail-questions', route(R.DetailQuestionsRequest, (i) => fns.detailQuestions(i)));
   app.post('/api/extract-fact', route(R.ExtractFactRequest, (i) => fns.extractFact(i)));
+
+  app.post('/api/fetch-posting', async (req, res) => {
+    const url = req.body?.url;
+    if (typeof url !== 'string' || !url.trim() || url.length > 2000) throw new HttpError(400, 'invalid_input', 'Invalid request: url must be a link.');
+    res.json(await readPosting(url));
+  });
 
   app.use('/api', () => {
     throw new HttpError(404, 'not_found', 'No such endpoint.');
