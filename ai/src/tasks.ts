@@ -1,6 +1,6 @@
 // The five endpoints from docs/api-contract.md as plain async functions. The backend only calls these.
 import type { z } from 'zod';
-import type { Fact, Requirement, ResumeDoc, Suggestion } from '../../client/src/types';
+import type { Fact, Requirement, ResumeDoc, Suggestion } from '../../shared/types';
 import { generateJson } from './llm';
 import * as P from './prompts';
 import * as S from './schemas';

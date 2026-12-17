@@ -1,5 +1,5 @@
 // Server-enforced rules from docs/api-contract.md "Ground rules". Deterministic: no model involved.
-import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../client/src/types';
+import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../shared/types';
 import type { ClaimWarning } from './schemas';
 
 export const STRONG_WORDS = ['led', 'lead', 'leading', 'leader', 'spearheaded', 'managed', 'architected', 'headed', 'directed', 'founded', 'expert', 'senior'];

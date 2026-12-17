@@ -1,7 +1,7 @@
-// Zod schemas mirroring client/src/types.ts (the contract in docs/api-contract.md).
+// Zod schemas mirroring shared/types.ts (the contract in docs/api-contract.md).
 // `satisfies z.ZodType<T>` makes tsc fail if the client types drift from these.
 import { z } from 'zod';
-import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../client/src/types';
+import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../shared/types';
 
 export const FactSchema = z.object({
   id: z.string(),

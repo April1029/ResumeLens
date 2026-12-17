@@ -2,7 +2,7 @@
 
 Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint), and the HTTP routes in [`server/`](../server/README.md); storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
 
-All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`client/src/types.ts`](../client/src/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
+All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`shared/types.ts`](../shared/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
 
 | # | Endpoint | Replaces in the prototype | Used by |
 |---|---|---|---|
