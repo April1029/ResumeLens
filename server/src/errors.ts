@@ -21,6 +21,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   else if (err instanceof InputError) [status, code, message, retryable] = [400, 'invalid_input', err.message, false];
   else if (err instanceof ModelError) [status, code, message, retryable] = [MODEL_STATUS[err.code], err.code, err.message, err.retryable];
   else if ((err as { type?: string })?.type === 'entity.parse.failed') [status, code, message, retryable] = [400, 'invalid_input', 'Request body is not valid JSON.', false];
+  else if ((err as { code?: string })?.code === 'LIMIT_FILE_SIZE') [status, code, message, retryable] = [413, 'invalid_input', 'The file is over 5 MB.', false];
+  else if ((err as { name?: string })?.name === 'MulterError') [status, code, message, retryable] = [400, 'invalid_input', 'Invalid upload: send one file in the "file" field.', false];
   else if ((err as { type?: string })?.type === 'entity.too.large') [status, code, message, retryable] = [413, 'invalid_input', 'Request body is too large.', false];
   else [status, code, message, retryable] = [500, 'internal_error', 'Something went wrong on our side.', true];
 

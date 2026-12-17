@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import express, { type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
+import multer from 'multer';
 import * as ai from '../../ai/src/index';
 import { Requests as R } from '../../ai/src/index';
 import { HttpError, body, errorHandler } from './errors';
 import { fetchPosting, type Posting } from './posting/fetchPosting';
+import { MAX_FILE_BYTES, extractText } from './upload/extractText';
 
 /** The ai/ functions the routes call. Tests pass fakes so no model is called. */
 export type Ai = Pick<typeof ai, 'parseResume' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
@@ -80,6 +82,13 @@ export function createApp({ ai: fns = ai, rateLimitPerMin = 20, fetchPosting: re
     const url = req.body?.url;
     if (typeof url !== 'string' || !url.trim() || url.length > 2000) throw new HttpError(400, 'invalid_input', 'Invalid request: url must be a link.');
     res.json(await readPosting(url));
+  });
+
+  // Multipart, field name "file". Kept in memory only; never written to disk.
+  const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 5 } });
+  app.post('/api/extract-text', upload.single('file'), async (req, res) => {
+    if (!req.file) throw new HttpError(400, 'invalid_input', 'Invalid request: attach the resume as the "file" field.');
+    res.json(await extractText(req.file.buffer, req.file.originalname));
   });
 
   app.use('/api', () => {

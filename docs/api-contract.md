@@ -11,6 +11,8 @@ All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`,
 | 3 | `POST /api/chat` | `CHAT_SCRIPT`, `CHAT_FACT`, `CHAT_SUGGESTION` | Gap chat panel |
 | 4 | `POST /api/check-claims` | regex `checkClaims` in `lib/resume.ts` | Editing a suggestion |
 | 5 | `POST /api/detail-questions` and 5b `POST /api/extract-fact` | `DETAIL_QUESTIONS` | Onboarding detail step |
+| 6 | `POST /api/fetch-posting` | the scripted "Reading the job posting" log | Job posting step |
+| 7 | `POST /api/extract-text` | the upload button reading `RESUME_TEXT` | Onboarding upload |
 
 ## Ground rules (apply to every endpoint)
 
@@ -280,6 +282,36 @@ Same rule as chat: details restate only what the user said, including limits ("w
 
 ---
 
+## 6. `POST /api/fetch-posting`
+
+Turns a job link into posting text. No model call. The client then sends `text` (and `company`, `role`) to `analyze-posting`.
+
+**Request** `{ "url": "https://job-boards.greenhouse.io/lumen/jobs/123" }`
+
+**Response `200`**
+
+```json
+{ "url": "https://...", "source": "greenhouse | lever | ashby | page", "company": "Lumen Labs", "role": "Software Engineering Intern", "text": "...", "truncated": false }
+```
+
+- `company` and `role` may be missing (some pages don't state them). The user can still edit both.
+- `truncated` is `true` when the text was cut to 30,000 characters.
+- `422 posting_blocked`: a site known to block reading (LinkedIn, Indeed, Handshake, Glassdoor, Wellfound, ZipRecruiter). Nothing is fetched. The client shows the paste box and keeps the link.
+- `422 posting_unreadable`: the site couldn't be read, the page has almost no text (built by JavaScript), or the posting is gone. `retryable` is `true` only for timeouts and server errors.
+- `400 invalid_input`: not an http(s) link, or it points at a private address or a custom port.
+
+## 7. `POST /api/extract-text`
+
+Turns an uploaded resume into text for `parse-resume` (open question 4: a separate step). No model call; the file isn't stored.
+
+**Request** `multipart/form-data` with one field, `file`: PDF, DOCX or plain text, at most 5 MB. The type is detected from the file's bytes.
+
+**Response `200`** `{ "kind": "pdf | docx | txt", "text": "...", "pages": 1, "truncated": false }` (`pages` only for PDF). Show `text` to the user to check before parsing.
+
+- `415 unsupported_file`: any other type (images, .doc, …).
+- `422 file_unreadable`: broken or password-protected file, a PDF over 20 pages, or no text found (a scanned PDF). The message suggests pasting instead.
+- `413 invalid_input`: over 5 MB.
+
 ## Test fixtures
 
 The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen Labs posting) is the golden test for endpoint 2. After the real server runs on it, these must hold:
@@ -299,5 +331,5 @@ The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen 
 1. Backend language and where the routes live. **Built: Node.js + Express in `server/`**, importing `ai/` directly.
 2. Which model and provider. **Decided: Gemini** (`LLM_PROVIDER=gemini`, now the default). Cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: who pays, and whether user tests need a paid key (check Google's current terms on using free-tier requests to improve its products).
 3. Does the client or the server own `requirements` after analysis (needed for `requirementUpdate` in `/api/chat`)?
-4. PDF/DOCX to text: part of endpoint 1 or a separate upload step?
+4. PDF/DOCX to text: part of endpoint 1 or a separate upload step? **Built as a separate step**: endpoint 7, `POST /api/extract-text`.
 5. Persistence: until the database exists, the client keeps everything in memory and re-sends `facts` and `doc` on each call.

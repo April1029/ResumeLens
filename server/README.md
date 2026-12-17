@@ -23,11 +23,17 @@ Without a key the server still starts. `GET /api/health` reports `keyConfigured:
 | `POST /api/check-claims` | `checkClaimsAI` | `mode`: `fast` (rules only) or `full` (default) |
 | `POST /api/detail-questions` | `detailQuestions` | `facts` must not be empty |
 | `POST /api/extract-fact` | `extractFact` | |
+| `POST /api/fetch-posting` | `src/posting/` | Job link to text. No model call |
+| `POST /api/extract-text` | `src/upload/` | PDF, DOCX or text upload to text. No model call |
+
+`fetch-posting` reads Greenhouse, Lever and Ashby through their public JSON APIs, and other sites through their schema.org `JobPosting` data or, failing that, the page text. It doesn't contact known blocking sites (LinkedIn, Indeed, Handshake, Glassdoor, …) at all; it answers `422 posting_blocked`, so the client can show the paste box straight away. Every request, redirects included, must resolve to a public IP address. This is checked in the socket's own DNS lookup, and custom ports, credentials in the URL and non-http schemes are refused, so the endpoint can't be used to reach internal services.
+
+`extract-text` keeps the file in memory only (5 MB, 20 PDF pages at most) and detects the type from the file's bytes, not its name.
 
 Request schemas are in `ai/src/requests.ts`, next to the response schemas, so there's one copy of zod.
 
 ## Errors
-`{ "error": { "code", "message", "retryable" } }`. Body fails validation or isn't valid JSON: `400 invalid_input`. Body over 200 KB: `413 invalid_input`. `ModelError`: `502` / `429` / `504` as in the contract. Unknown `/api` path: `404 not_found`. Anything else: `500 internal_error`, with a generic message.
+`{ "error": { "code", "message", "retryable" } }`. Body fails validation or isn't valid JSON: `400 invalid_input`. Body over 200 KB: `413 invalid_input`. `ModelError`: `502` / `429` / `504` as in the contract. Unknown `/api` path: `404 not_found`. Posting link from a blocking site: `422 posting_blocked`; site couldn't be read: `422 posting_unreadable`. Upload of another type: `415 unsupported_file`; broken, password-protected or scanned file: `422 file_unreadable`; file over 5 MB: `413 invalid_input`. Anything else: `500 internal_error`, with a generic message.
 
 ## Limits and logging
 - `RATE_LIMIT_PER_MIN` (default 20) requests per minute per IP that may call the model; `check-claims` in `fast` mode isn't counted. `0` turns it off.
@@ -36,5 +42,5 @@ Request schemas are in `ai/src/requests.ts`, next to the response schemas, so th
 
 ## Tests
 ```bash
-npm run typecheck && npm test   # routes tested with a fake ai/, no model calls
+npm run typecheck && npm test   # fake ai/ and fake network; no model or internet calls
 ```
