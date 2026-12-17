@@ -33,6 +33,9 @@ Without a key the server still starts. `GET /api/health` reports `keyConfigured:
 
 Request schemas are in `ai/src/requests.ts`, next to the response schemas, so there's one copy of zod.
 
+## Accounts and storage
+`/api/auth/*` and `/api/me/*` (contract section 8). With `DATABASE_URL` set, data goes to PostgreSQL. Without it, the server uses an embedded Postgres (PGlite) in `DATA_DIR` (default `server/.data`, git-ignored), so development needs no database install. Migrations in `src/db/migrations.ts` run at startup, and existing ones are never edited. Tests use an in-memory PGlite. To run the account tests against a real PostgreSQL, point `TEST_DATABASE_URL` at a throwaway database.
+
 ## Calling it from the client
 `client/src/lib/api.ts` has one typed function per route (`parseResume`, `analyzePosting`, `chat`, `checkClaims`, `detailQuestions`, `extractFact`, `fetchPosting`, `extractText`). Each takes an optional `signal` and `timeoutMs`. A failed call throws `ApiError` with `code`, `status` and `retryable`, and `userMessage(err)` gives the plain-language text to show. `test/contract-types.test.ts` makes `npm run typecheck` fail if those response types drift from what `ai/` and the routes return.
 

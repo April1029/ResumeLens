@@ -14,6 +14,7 @@ All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`,
 | 5 | `POST /api/detail-questions` and 5b `POST /api/extract-fact` | `DETAIL_QUESTIONS` | Onboarding detail step |
 | 6 | `POST /api/fetch-posting` | the scripted "Reading the job posting" log | Job posting step |
 | 7 | `POST /api/extract-text` | the upload button reading `RESUME_TEXT` | Onboarding upload |
+| 8 | `/api/auth/*`, `/api/me/*` | the in-memory store (`state/store.tsx`): data now survives a reload | Accounts, Profile, Applications |
 
 ## Ground rules (apply to every endpoint)
 
@@ -346,6 +347,32 @@ Turns an uploaded resume into text for `parse-resume` (open question 4: a separa
 - `422 file_unreadable`: broken or password-protected file, a PDF over 20 pages, or no text found (a scanned PDF). The message suggests pasting instead.
 - `413 invalid_input`: over 5 MB.
 
+## 8. Accounts and saved data
+
+Decision (open question 5): **accounts with PostgreSQL.** The AI endpoints stay stateless (the client still sends `facts` and `doc` on each call), so the app also works signed out, with data kept in the tab.
+
+**Auth.** Email and password (at least 8 characters). A session is an httpOnly, `SameSite=Lax` cookie scoped to `/api`, valid 30 days; the server stores only a hash of it, and passwords are hashed with scrypt. Sign-up, sign-in and account deletion share a limit of 20 tries per 15 minutes per IP.
+
+| Route | Body | Response |
+|---|---|---|
+| `POST /api/auth/signup` | `{ email, password }` | `201 { user: { id, email } }` + cookie. `409 email_taken`; `400 invalid_input` with a message to show ("Use at least 8 characters.") |
+| `POST /api/auth/login` | `{ email, password }` | `200 { user }` + cookie. `401 invalid_credentials` (same for an unknown email) |
+| `POST /api/auth/logout` | | `204`, cookie cleared |
+| `GET /api/auth/me` | | `200 { user }`, or `401 not_signed_in` |
+
+**Saved data** (signed in; `401 not_signed_in` otherwise). Item kinds and their types from `shared/types.ts`: `facts` (`Fact`), `versions` (`Version`), `applications` (`Application`), `learning` (`LearningItem`), and `session` (`Session`, one item with id `current`; it may carry the `analysis` result so a reload doesn't analyze again).
+
+| Route | Body | Response |
+|---|---|---|
+| `GET /api/me/data` | | `200 { facts, versions, applications, learning, session }`, items in the order first saved |
+| `PUT /api/me/{kind}/{id}` | the item (its `id` must match the URL) | `200` the item. Create or update |
+| `DELETE /api/me/{kind}/{id}` | | `204` (also when it didn't exist) |
+| `PUT /api/me/data` | everything, same shape as `GET` | `200` everything. Replaces all saved data in one transaction (import a backup, or the first save after signing up); nothing changes if it fails |
+| `GET /api/me/export` | | the same JSON plus `exportedAt`, as a file download |
+| `DELETE /api/me` | `{ password }` | `204`. Deletes the account, its sessions and all items. `401 invalid_credentials` for a wrong password |
+
+Every item is validated against its type; a saved tailored version comes back exactly as sent (`changedBy`, `original` included). At most 2,000 items per user. Server without a database: `503 storage_unavailable`.
+
 ## Test fixtures
 
 The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen Labs posting) is the golden test for endpoint 2. After the real server runs on it, these must hold:
@@ -366,4 +393,4 @@ The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen 
 2. Which model and provider. **Decided: Gemini** (`LLM_PROVIDER=gemini`, now the default). Cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: who pays, and whether user tests need a paid key (check Google's current terms on using free-tier requests to improve its products).
 3. Does the client or the server own `requirements` after analysis (needed for `requirementUpdate` in `/api/chat`)?
 4. PDF/DOCX to text: part of endpoint 1 or a separate upload step? **Built as a separate step**: endpoint 7, `POST /api/extract-text`.
-5. Persistence: until the database exists, the client keeps everything in memory and re-sends `facts` and `doc` on each call.
+5. Persistence: **decided and built**: accounts with PostgreSQL, endpoint group 8. The AI endpoints stay stateless, so the client re-sends `facts` and `doc` on each call either way.

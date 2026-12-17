@@ -155,4 +155,6 @@ export interface Session {
   /** Bullets hidden from this copy only ("Make room"). */
   hidden: string[];
   phase: 'review' | 'summary';
+  /** The analyze-posting result, saved with the session so a reload doesn't analyze again. */
+  analysis?: { suggestions: Suggestion[]; gaps: Gap[]; trims: Trim[] };
 }

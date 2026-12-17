@@ -1,6 +1,6 @@
 // Typed calls to the ResumeLens server (docs/api-contract.md). Screens use these in place of data/demo.ts.
 // In development Vite forwards /api to server/ (see vite.config.ts).
-import type { EvidenceState, Fact, Gap, PostingRequirement, Requirement, ResumeDoc, Suggestion, Trim } from '../types';
+import type { Application, EvidenceState, Fact, Gap, LearningItem, PostingRequirement, Requirement, ResumeDoc, Session, Suggestion, Trim, Version } from '../types';
 
 // ---------- response types (the contract) ----------
 export interface ParseResumeResponse { facts: Fact[]; doc: ResumeDoc; warnings: string[] }
@@ -41,6 +41,19 @@ export interface FetchPostingResponse {
   truncated: boolean;
 }
 
+export interface User { id: string; email: string }
+
+/** Everything a signed-in user has saved. */
+export interface UserData {
+  facts: Fact[];
+  versions: Version[];
+  applications: Application[];
+  learning: LearningItem[];
+  session: Session | null;
+}
+/** What each kind of saved item holds. The session is one item with id "current". */
+export interface SavedItems { facts: Fact; versions: Version; applications: Application; learning: LearningItem; session: Session }
+
 export interface ExtractTextResponse { kind: 'pdf' | 'docx' | 'txt'; text: string; pages?: number; truncated: boolean }
 
 // ---------- errors ----------
@@ -49,6 +62,8 @@ export type ApiErrorCode =
   | 'posting_blocked' | 'posting_unreadable' | 'unsupported_file' | 'file_unreadable'
   /** The deployment requires an access code (see setAccessCode). */
   | 'access_denied'
+  /** Accounts: no valid session cookie / wrong email or password / email already registered / server has no database. */
+  | 'not_signed_in' | 'invalid_credentials' | 'email_taken' | 'storage_unavailable'
   /** Client-side: the server could not be reached, or the call was cancelled. */
   | 'network' | 'aborted';
 
@@ -73,6 +88,9 @@ export class ApiError extends Error {
 export function userMessage(e: unknown): string {
   if (!(e instanceof ApiError)) return 'Something went wrong. Your work is still here; try again.';
   switch (e.code) {
+    case 'invalid_credentials': case 'email_taken': case 'not_signed_in':
+      return e.message;
+    case 'storage_unavailable': return 'Saving isn’t available right now. Your work is still here in this tab.';
     case 'invalid_input':
       // "Invalid request: …" means the client sent a malformed body: our bug, not the user's, so don't show field names.
       return e.message.startsWith('Invalid request:') ? 'Something went wrong on our side. Your work is still here; try again.' : e.message;
@@ -145,6 +163,31 @@ async function request<T>(path: string, body: BodyInit, json: boolean, { signal,
 }
 
 const post = <T>(path: string, payload: unknown, opts: CallOptions = {}) => request<T>(path, JSON.stringify(payload), true, opts);
+
+/** GET / PUT / DELETE for accounts and saved data. Same-origin fetch sends the session cookie. */
+async function call<T>(method: 'GET' | 'PUT' | 'DELETE' | 'POST', path: string, payload?: unknown, { signal, timeoutMs = 20_000 }: CallOptions = {}): Promise<T> {
+  const t = withTimeout(signal, timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+      headers: { ...accessHeader(), ...(payload === undefined ? {} : { 'content-type': 'application/json' }) },
+      credentials: 'same-origin',
+      signal: t.signal,
+    });
+  } catch {
+    t.done();
+    if (t.timedOut()) throw new ApiError('timeout', 'The request took too long.', 0, true);
+    if (signal?.aborted) throw new ApiError('aborted', 'Cancelled.');
+    throw new ApiError('network', 'Could not reach the server.', 0, true);
+  }
+  t.done();
+  if (res.status === 204) return undefined as T;
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) throw toApiError(res.status, data);
+  return data as T;
+}
 
 const toApiError = (status: number, data: unknown) => {
   const err = (data as { error?: { code?: ApiErrorCode; message?: string; retryable?: boolean } } | null)?.error;
@@ -263,3 +306,33 @@ export function extractText(file: File | Blob, opts?: CallOptions & { filename?:
   form.append('file', file, opts?.filename ?? (file instanceof File ? file.name : 'resume'));
   return request<ExtractTextResponse>('/extract-text', form, false, { timeoutMs: 30_000, ...opts });
 }
+
+// ---------- accounts ----------
+/** Create an account and sign in (sets the session cookie). Throws email_taken, or invalid_input with a message to show. */
+export const signUp = (input: { email: string; password: string }, opts?: CallOptions) => call<{ user: User }>('POST', '/auth/signup', input, opts);
+/** Throws invalid_credentials when the email and password don't match. */
+export const signIn = (input: { email: string; password: string }, opts?: CallOptions) => call<{ user: User }>('POST', '/auth/login', input, opts);
+export const signOut = (opts?: CallOptions) => call<void>('POST', '/auth/logout', undefined, opts);
+/** The signed-in user, or null when not signed in. */
+export async function currentUser(opts?: CallOptions): Promise<User | null> {
+  try {
+    return (await call<{ user: User }>('GET', '/auth/me', undefined, opts)).user;
+  } catch (e) {
+    if (e instanceof ApiError && (e.code === 'not_signed_in' || e.code === 'storage_unavailable')) return null;
+    throw e;
+  }
+}
+/** Deletes the account and everything saved in it. Asks for the password again. */
+export const deleteAccount = (input: { password: string }, opts?: CallOptions) => call<void>('DELETE', '/me', input, opts);
+
+// ---------- saved data (signed in) ----------
+export const loadData = (opts?: CallOptions) => call<UserData>('GET', '/me/data', undefined, opts);
+/** Replace everything at once: importing a backup, or the first save after signing up. All or nothing. */
+export const replaceData = (data: UserData, opts?: CallOptions) => call<UserData>('PUT', '/me/data', data, opts);
+/** Save one item (create or update). For the session, pass id "current". */
+export const saveItem = <K extends keyof SavedItems>(kind: K, id: string, item: SavedItems[K], opts?: CallOptions) =>
+  call<SavedItems[K]>('PUT', `/me/${kind}/${encodeURIComponent(id)}`, item, opts);
+export const deleteItem = (kind: keyof SavedItems, id: string, opts?: CallOptions) =>
+  call<void>('DELETE', `/me/${kind}/${encodeURIComponent(id)}`, undefined, opts);
+/** URL for a download link: <a href={exportUrl} download>. */
+export const exportUrl = `${BASE}/me/export`;
