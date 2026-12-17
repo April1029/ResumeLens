@@ -32,6 +32,19 @@ Without a key the server still starts. `GET /api/health` reports `keyConfigured:
 
 Request schemas are in `ai/src/requests.ts`, next to the response schemas, so there's one copy of zod.
 
+## Calling it from the client
+`client/src/lib/api.ts` has one typed function per route (`parseResume`, `analyzePosting`, `chat`, `checkClaims`, `detailQuestions`, `extractFact`, `fetchPosting`, `extractText`). Each takes an optional `signal` and `timeoutMs`. A failed call throws `ApiError` with `code`, `status` and `retryable`, and `userMessage(err)` gives the plain-language text to show. `test/contract-types.test.ts` makes `npm run typecheck` fail if those response types drift from what `ai/` and the routes return.
+
+```ts
+import { fetchPosting, userMessage, ApiError } from '../lib/api';
+try {
+  const posting = await fetchPosting({ url });
+} catch (e) {
+  if (e instanceof ApiError && (e.code === 'posting_blocked' || e.code === 'posting_unreadable')) showPasteBox(userMessage(e));
+  else showError(userMessage(e));
+}
+```
+
 ## Errors
 `{ "error": { "code", "message", "retryable" } }`. Body fails validation or isn't valid JSON: `400 invalid_input`. Body over 200 KB: `413 invalid_input`. `ModelError`: `502` / `429` / `504` as in the contract. Unknown `/api` path: `404 not_found`. Posting link from a blocking site: `422 posting_blocked`; site couldn't be read: `422 posting_unreadable`. Upload of another type: `415 unsupported_file`; broken, password-protected or scanned file: `422 file_unreadable`; file over 5 MB: `413 invalid_input`. Anything else: `500 internal_error`, with a generic message.
 

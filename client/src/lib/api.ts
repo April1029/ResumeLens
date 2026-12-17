@@ -1,0 +1,175 @@
+// Typed calls to the ResumeLens server (docs/api-contract.md). Screens use these in place of data/demo.ts.
+// In development Vite forwards /api to server/ (see vite.config.ts).
+import type { EvidenceState, Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../types';
+
+// ---------- response types (the contract) ----------
+export interface ParseResumeResponse { facts: Fact[]; doc: ResumeDoc; warnings: string[] }
+
+export interface AnalyzePostingResponse {
+  company: string;
+  role: string;
+  requirements: Requirement[];
+  suggestions: Suggestion[];
+  gaps: Gap[];
+  trims: Trim[];
+}
+
+export interface ChatTurn { role: 'assistant' | 'user'; text: string }
+export interface ChatResponse {
+  reply: string;
+  newFact: Fact | null;
+  suggestion: Suggestion | null;
+  requirementUpdate: { reqId: string; base: EvidenceState; evidence: string[] } | null;
+}
+
+export interface ClaimWarning { kind: 'stronger' | 'unsupported' | 'new-detail'; span: string; message: string }
+export interface CheckClaimsResponse { warnings: ClaimWarning[]; addsNewDetail: boolean }
+
+export interface DetailQuestion { id: string; about: string; targetFactId: string; question: string }
+export interface DetailQuestionsResponse { questions: DetailQuestion[] }
+
+export interface ExtractFactResponse { facts: Fact[] }
+
+export interface FetchPostingResponse {
+  url: string;
+  source: 'greenhouse' | 'lever' | 'ashby' | 'page';
+  company?: string;
+  role?: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface ExtractTextResponse { kind: 'pdf' | 'docx' | 'txt'; text: string; pages?: number; truncated: boolean }
+
+// ---------- errors ----------
+export type ApiErrorCode =
+  | 'invalid_input' | 'model_error' | 'model_output_invalid' | 'rate_limited' | 'timeout' | 'not_found' | 'internal_error'
+  | 'posting_blocked' | 'posting_unreadable' | 'unsupported_file' | 'file_unreadable'
+  /** Client-side: the server could not be reached, or the call was cancelled. */
+  | 'network' | 'aborted';
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number;
+  readonly retryable: boolean;
+  constructor(code: ApiErrorCode, message: string, status = 0, retryable = false) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+/**
+ * Plain-language text for an error, for the UI. The server's own message is already user-safe for
+ * input, posting and file errors, so it is used as is; the rest get a calm, generic line.
+ * The UI keeps the user's input and never falls back to invented content (contract: error shape).
+ */
+export function userMessage(e: unknown): string {
+  if (!(e instanceof ApiError)) return 'Something went wrong. Your work is still here; try again.';
+  switch (e.code) {
+    case 'invalid_input':
+      // "Invalid request: …" means the client sent a malformed body: our bug, not the user's, so don't show field names.
+      return e.message.startsWith('Invalid request:') ? 'Something went wrong on our side. Your work is still here; try again.' : e.message;
+    case 'posting_blocked': case 'posting_unreadable': case 'unsupported_file': case 'file_unreadable':
+      return e.message;
+    case 'rate_limited': return 'ResumeLens is busy right now. Wait a moment and try again.';
+    case 'timeout': return 'That took longer than expected. Try again.';
+    case 'network': return 'Could not reach ResumeLens. Check your connection and try again.';
+    case 'aborted': return 'Cancelled.';
+    default: return 'The analysis didn’t work this time. Your work is still here; try again.';
+  }
+}
+
+// ---------- transport ----------
+export interface CallOptions {
+  /** Cancel the call (e.g. the user left the screen or typed again). */
+  signal?: AbortSignal;
+  /** Give up after this long. Defaults per endpoint below. */
+  timeoutMs?: number;
+}
+
+const BASE = '/api';
+
+/** One signal that fires on the caller's signal or the timeout, whichever comes first. */
+function withTimeout(signal: AbortSignal | undefined, ms: number): { signal: AbortSignal; timedOut: () => boolean; done: () => void } {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, ms);
+  const onAbort = () => ctrl.abort();
+  if (signal?.aborted) ctrl.abort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  return { signal: ctrl.signal, timedOut: () => timedOut, done: () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); } };
+}
+
+async function request<T>(path: string, body: BodyInit, json: boolean, { signal, timeoutMs = 30_000 }: CallOptions): Promise<T> {
+  const t = withTimeout(signal, timeoutMs);
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      method: 'POST',
+      body,
+      headers: json ? { 'content-type': 'application/json' } : undefined,
+      signal: t.signal,
+    });
+  } catch {
+    t.done();
+    if (t.timedOut()) throw new ApiError('timeout', 'The request took too long.', 0, true);
+    if (signal?.aborted) throw new ApiError('aborted', 'Cancelled.');
+    throw new ApiError('network', 'Could not reach the server.', 0, true);
+  }
+  t.done();
+  const data: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = (data as { error?: { code?: ApiErrorCode; message?: string; retryable?: boolean } } | null)?.error;
+    throw new ApiError(err?.code ?? 'internal_error', err?.message ?? `Request failed (${res.status}).`, res.status, err?.retryable ?? res.status >= 500);
+  }
+  return data as T;
+}
+
+const post = <T>(path: string, payload: unknown, opts: CallOptions = {}) => request<T>(path, JSON.stringify(payload), true, opts);
+
+// ---------- endpoints ----------
+/** 1. Resume text -> fact bank + structured master resume. */
+export const parseResume = (input: { resumeText: string }, opts?: CallOptions) =>
+  post<ParseResumeResponse>('/parse-resume', input, { timeoutMs: 120_000, ...opts });
+
+/** 2. Posting -> requirements, evidence, suggestions, gaps and trims. The slow one: show progress. */
+export const analyzePosting = (input: { postingText: string; company?: string; role?: string; facts: Fact[]; doc: ResumeDoc }, opts?: CallOptions) =>
+  post<AnalyzePostingResponse>('/analyze-posting', input, { timeoutMs: 180_000, ...opts });
+
+/** 3. One turn of the gap chat. May return a new fact and a suggestion that cites it. */
+export const chat = (
+  input: { requirement: Requirement; message: string; history?: ChatTurn[]; facts: Fact[]; doc: ResumeDoc; existingSuggestionIds?: string[] },
+  opts?: CallOptions,
+) => post<ChatResponse>('/chat', input, { timeoutMs: 90_000, ...opts });
+
+/**
+ * 4. Check edited suggestion text against its facts. `fast` = rules only, instant, fine on every typing pause;
+ * `full` = rules + model, call when the user stops editing. An empty list means nothing found, not "verified".
+ */
+export const checkClaims = (input: { text: string; sources: Fact[]; original?: string; mode?: 'fast' | 'full' }, opts?: CallOptions) =>
+  post<CheckClaimsResponse>('/check-claims', input, { timeoutMs: input.mode === 'fast' ? 5_000 : 30_000, ...opts });
+
+/** 5. Follow-up questions that draw out specifics the resume leaves out. */
+export const detailQuestions = (input: { facts: Fact[]; max?: number }, opts?: CallOptions) =>
+  post<DetailQuestionsResponse>('/detail-questions', input, { timeoutMs: 60_000, ...opts });
+
+/** 5b. The user's answer to one question -> facts (shown to the user to confirm before they count). */
+export const extractFact = (input: { question: string; answer: string; targetFactId?: string; facts: Fact[] }, opts?: CallOptions) =>
+  post<ExtractFactResponse>('/extract-fact', input, { timeoutMs: 60_000, ...opts });
+
+/**
+ * 6. Job link -> posting text. On `posting_blocked` or `posting_unreadable`, show the paste box
+ * and keep the link for the Applications log.
+ */
+export const fetchPosting = (input: { url: string }, opts?: CallOptions) =>
+  post<FetchPostingResponse>('/fetch-posting', input, { timeoutMs: 20_000, ...opts });
+
+/** 7. Uploaded resume (PDF, DOCX or text, 5 MB max) -> plain text for parseResume. */
+export function extractText(file: File | Blob, opts?: CallOptions & { filename?: string }) {
+  const form = new FormData();
+  form.append('file', file, opts?.filename ?? (file instanceof File ? file.name : 'resume'));
+  return request<ExtractTextResponse>('/extract-text', form, false, { timeoutMs: 30_000, ...opts });
+}
