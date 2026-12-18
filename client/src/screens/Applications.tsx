@@ -1,3 +1,7 @@
+import { StartTailoring } from '../components/StartTailoring';
+import { ReviewDialog } from '../components/ReviewDialog';
+import { ResumePaper } from '../components/ResumePaper';
+import type { Version } from '../types';
 import { useState } from 'react';
 import { useStore } from '../state/store';
 import type { AppStatus } from '../types';
@@ -18,6 +22,8 @@ const fmt = (iso: string) => new Date(iso + 'T00:00:00').toLocaleDateString(unde
 export function Applications() {
   const { state, dispatch } = useStore();
   const [answered, setAnswered] = useState<Set<string>>(new Set());
+  const [viewing, setViewing] = useState<{ company: string; version: Version } | null>(null);
+  const versions = new Map(state.versions.map(v => [v.name, v]));
   const apps = state.applications;
   const stale = apps.filter((a) => (a.status === 'applied' || a.status === 'no-reply') && weeksSince(a.date) >= 4 && !answered.has(a.id));
 
@@ -38,15 +44,12 @@ export function Applications() {
           <h1 className="text-2xl font-semibold tracking-tight">Applications</h1>
           <p className="mt-1 text-sm text-slate-600">Which resume you sent where, and what happened.</p>
         </div>
-        <Button
-          variant="primary"
-          onClick={() => {
-            if (state.session) dispatch({ type: 'endSession' });
-            dispatch({ type: 'go', view: 'tailor' });
-          }}
-        >
-          New tailoring
-        </Button>
+        <StartTailoring />
+        {viewing && (
+          <ReviewDialog wide title={viewing.company + ' · ' + viewing.version.name} close={() => setViewing(null)}>
+            <ResumePaper doc={viewing.version.doc} showChanges={false} />
+          </ReviewDialog>
+        )}
       </div>
 
       {stale.map((a) => (
@@ -113,7 +116,13 @@ export function Applications() {
                   <td className="px-4 py-2.5 font-medium">{a.company}</td>
                   <td className="px-4 py-2.5 text-slate-600">{a.role}</td>
                   <td className="px-4 py-2.5 text-slate-600">{fmt(a.date)}</td>
-                  <td className="px-4 py-2.5">{a.versionName}</td>
+                  <td className="px-4 py-2.5">{versions.has(a.versionName) ? (
+                    <button className="font-bold underline decoration-2 underline-offset-4 hover:text-accent-strong"
+                      aria-label={`View ${a.versionName} for ${a.company}`}
+                      onClick={() => setViewing({ company: a.company, version: versions.get(a.versionName)! })}>
+                      {a.versionName} ↗
+                    </button>
+                  ) : a.versionName}</td>
                   <td className="px-4 py-2.5">
                     <select
                       aria-label={`Status for ${a.company}`}

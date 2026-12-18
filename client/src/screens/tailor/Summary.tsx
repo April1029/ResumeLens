@@ -17,7 +17,15 @@ interface Props {
 
 export function Summary({ suggestions, decisions, tailored, company, role, link, baseName }: Props) {
   const { state, dispatch } = useStore();
-  const [name, setName] = useState(`${company} copy`);
+  const taken = (value: string) => state.versions.some(v => v.name.trim().toLowerCase() === value.trim().toLowerCase());
+  const [name, setName] = useState(() => {
+    const base = `${company} copy`;
+    let candidate = base;
+    for (let i = 2; taken(candidate); i++) candidate = `${base} ${i}`;
+    return candidate;
+  });
+  const nameError = !name.trim() ? 'Enter a name for this copy.' : taken(name)
+    ? 'This name is in use. Add a role or date to distinguish this copy.' : '';
   const [compare, setCompare] = useState(false);
   const accepted = suggestions.filter((s) => isAccepted(decisions[s.id]));
   const skipped = suggestions.filter((s) => decisions[s.id]?.status === 'skipped');
@@ -59,20 +67,21 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
       await navigator.clipboard.writeText(text);
       dispatch({ type: 'toast', text: 'Resume text copied' });
     } catch {
-      dispatch({ type: 'toast', text: 'Couldn’t copy. Your browser blocked the clipboard.' });
+      dispatch({ type: 'toast', text: 'Clipboard blocked. Use Download .txt instead.' });
     }
   };
   const download = () => {
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${name.replace(/\s+/g, '-')}.txt`;
+    a.download = `${(name.trim() || 'Resume').replace(/\s+/g, '-')}.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };
   const save = (applied: boolean) => {
+    if (nameError) return;
     const id = `v-${Date.now()}`;
-    const versionName = name.trim() || `${company} copy`;
+    const versionName = name.trim();
     dispatch({
       type: 'saveVersion',
       version: { id, name: versionName, kind: 'job', doc: tailored, note: `${role} · from ${baseName}` },
@@ -101,7 +110,7 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
             <ResumePaper doc={baseDoc} marks={originalMarks(suggestions, decisions, hiddenIds)} />
           </section>
           <section aria-label="Edited resume">
-            <h2 className="mb-2 text-sm font-bold">{name.trim() || `${company} copy`} (edited)</h2>
+            <h2 className="mb-2 text-sm font-bold">{name.trim()} (edited)</h2>
             <ResumePaper doc={tailored} showPageBreak />
           </section>
         </div>
@@ -206,11 +215,13 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
         <Card className="space-y-3 p-4">
           <label className="block text-sm font-medium">
             Name this copy
-            <input className="mt-1 w-full rounded-lg border border-ink px-3 py-2 text-sm font-normal" value={name} onChange={(e) => setName(e.target.value)} />
+            <input className="mt-1 w-full rounded-lg border border-ink px-3 py-2 text-sm font-normal" aria-invalid={!!nameError} aria-describedby="name-error" value={name} onChange={(e) => setName(e.target.value)} />
           </label>
+          <p id="name-error" role="status" className="text-sm font-bold text-flag">{nameError}</p>
+          <p className="bg-blue-soft p-3 text-sm">Saving keeps this copy until refresh or reset. Download the text first to keep it. Marking it applied only updates the demo log.</p>
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => save(true)}>Save & mark as applied</Button>
-            <Button onClick={() => save(false)}>Save copy only</Button>
+            <Button disabled={!!nameError} variant="primary" onClick={() => save(true)}>Save & mark as applied</Button>
+            <Button disabled={!!nameError} onClick={() => save(false)}>Save copy only</Button>
           </div>
           <div className="flex flex-wrap gap-2 border-t border-ink pt-3">
             <Button size="sm" variant="ghost" onClick={copy}>Copy text</Button>

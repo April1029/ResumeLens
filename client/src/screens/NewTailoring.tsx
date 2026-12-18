@@ -6,20 +6,6 @@ import { LiveLog, type LogStep } from '../components/LiveLog';
 import { Button, Card } from '../components/ui';
 import type { Requirement } from '../types';
 
-const hostOf = (s: string) => {
-  try {
-    return new URL(s.trim()).hostname.replace(/^www\./, '');
-  } catch {
-    return null;
-  }
-};
-const isLink = (s: string) => /^https?:\/\/\S+$/.test(s.trim());
-
-/**
- * New tailoring: paste a link or the job description, then one log reads the posting and compares it
- * with the resume, straight into the Tailor workspace. Requirements show up on the evidence map, so
- * there's no separate "check what we found" step.
- */
 export function NewTailoring() {
   const { state, dispatch } = useStore();
   const bases = state.versions.filter((v) => v.kind !== 'job');
@@ -28,25 +14,17 @@ export function NewTailoring() {
   const [base, setBase] = useState(defaultVersion?.id ?? '');
   const [running, setRunning] = useState(false);
 
-  const link = isLink(input) ? input.trim() : '';
-  const host = link ? hostOf(link) : null;
   const reqs = REQUIREMENTS;
-
-  const steps: LogStep[] = useMemo(() => {
-    const read: LogStep[] = link
-      ? [
-          { label: `Opening ${host}`, done: `Read the posting from ${host}`, ms: 1000 },
-          { label: 'Finding company and role', done: `${POSTING.company} · ${POSTING.role}`, ms: 700 },
-        ]
-      : [{ label: 'Finding the posting in what you pasted', done: `Found ${POSTING.company} · ${POSTING.role}`, ms: 900 }];
-    return [...read, extractStep(reqs), ...analyzeLog(state.facts, reqs)];
-  }, [link, host, reqs, state.facts]);
+  const steps: LogStep[] = useMemo(() => [
+    { label: 'Loading the sample posting', done: `Sample · ${POSTING.company} · ${POSTING.role}`, ms: 900 },
+    extractStep(reqs), ...analyzeLog(state.facts, reqs)
+  ], [reqs, state.facts]);
 
   if (running)
     return (
       <Shell>
         <Card className="mx-auto max-w-lg p-8">
-          <h1 className="text-xl">Comparing your resume with the posting</h1>
+          <h1 className="text-xl">Demo · Comparing the sample resume and job</h1>
           <p className="mb-5 mt-1 text-sm text-slate-500">Suggestions only use facts from your bank.</p>
           <LiveLog
             steps={steps}
@@ -56,8 +34,8 @@ export function NewTailoring() {
                 session: {
                   company: POSTING.company,
                   role: POSTING.role,
-                  link,
-                  postingText: link ? POSTING.text : input,
+                  link: '',
+                  postingText: POSTING.text,
                   baseVersionId: base,
                   requirements: reqs,
                 },
@@ -80,12 +58,12 @@ export function NewTailoring() {
           <label className="block text-sm font-medium text-slate-700">
             Job posting
             <textarea
-              className={`mt-1 w-full rounded-lg border border-ink p-3 text-sm font-normal ${isLink(input) || !input ? 'h-12 resize-none' : 'h-48'}`}
+              className={`mt-1 w-full rounded-lg border border-ink p-3 text-sm font-normal ${ !input ? 'h-12 resize-none' : 'h-48'}`}
               placeholder="Paste a job link, or the job description"
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
-            <span className="mt-1 block text-xs font-normal text-slate-500">Either works. Pasted text can include menus and footers; we’ll find the requirements.</span>
+            <span className="mt-1 block text-xs font-normal text-slate-500">Demo only. Links are never opened. Any input starts the same Lumen Labs example.</span>
           </label>
 
           {/* Only returning users with more than one version have a choice to make. */}
@@ -105,9 +83,9 @@ export function NewTailoring() {
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Button size="sm" variant="ghost" className="bg-blue-soft" onClick={() => setInput(POSTING.text)}>Demo: use sample posting</Button>
-            <Button variant="primary" disabled={!input.trim()} onClick={() => setRunning(true)}>Continue</Button>
+            <Button variant="primary" disabled={!input.trim()} onClick={() => setRunning(true)}>Continue with Lumen Labs</Button>
           </div>
-          <p className="text-xs text-slate-400">Prototype: any link or text reads as the Lumen Labs sample.</p>
+
         </Card>
       </div>
     </Shell>

@@ -56,7 +56,7 @@ function Welcome() {
   const start = () => dispatch({ type: 'goStep', step: 'parsing' });
   return (
     <Card className="p-8">
-      <h1 className="text-2xl font-semibold tracking-tight">Start with the resume you already have</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">Try Jordan Lee’s sample resume</h1>
       <p className="mt-2 text-slate-600">
         We’ll turn it into a <strong>fact bank</strong>: your courses, roles, projects and skills. Every suggestion we make later has to point back to one of
         these facts. It becomes your <strong>Master</strong> resume, which never changes when you tailor.
@@ -64,8 +64,8 @@ function Welcome() {
 
       <label className="mt-6 flex cursor-pointer flex-col items-center justify-center border-2 border-dashed border-ink bg-cream px-6 py-10 text-center hover:bg-accent-soft">
         <span className="flex h-12 w-12 items-center justify-center border-2 border-ink bg-accent-soft font-display text-2xl" aria-hidden>↑</span>
-        <span className="mt-3 font-bold">Drop your resume here, or click to choose a file</span>
-        <span className="mt-1 text-xs text-slate-500">PDF or DOCX · in this prototype, any file loads the sample resume</span>
+        <span className="mt-3 font-bold">Choose a test file to simulate upload</span>
+        <span className="mt-1 text-xs text-slate-500">PDF, DOCX or TXT · File contents are ignored. Use sample data only.</span>
         <input type="file" accept=".pdf,.docx,.txt" className="sr-only" onChange={start} />
       </label>
 
@@ -80,20 +80,20 @@ function Welcome() {
           <textarea
             aria-label="Resume text"
             className="h-48 w-full rounded-lg border border-ink p-3 font-mono text-xs"
-            placeholder="Paste your resume text…"
+            placeholder="Paste sample text to simulate setup…"
             value={text}
             onChange={(e) => setText(e.target.value)}
           />
           <div className="mt-2 flex gap-2">
             <Button size="sm" onClick={() => setText(RESUME_TEXT)}>Fill with sample</Button>
-            <Button size="sm" variant="primary" disabled={!text.trim()} onClick={start}>Parse this text</Button>
+            <Button size="sm" variant="primary" disabled={!text.trim()} onClick={start}>Simulate with Jordan’s resume</Button>
           </div>
         </div>
       )}
 
       <p className="mt-6 flex gap-2 rounded-xl border-2 border-ink bg-blue-soft p-3 text-xs font-medium">
-        <span className="shrink-0 bg-ink px-1.5 font-bold uppercase text-blue">Privacy</span>
-        Your resume and facts are stored in your account only, and you can delete them anytime. We send only the text needed for each analysis to our AI provider.
+        <span className="shrink-0 bg-ink px-1.5 font-bold uppercase text-blue">Demo</span>
+        All inputs load Jordan’s sample. This demo uses no account or AI service. Your changes last until you refresh or reset.
       </p>
 
       <div className="mt-6 border-t border-ink pt-4 text-right">

@@ -1,3 +1,4 @@
+import { StartTailoring } from '../components/StartTailoring';
 import { useState } from 'react';
 import { useStore } from '../state/store';
 import type { Fact, FactCategory, Version } from '../types';
@@ -24,11 +25,6 @@ export function Profile() {
 
   const top = state.facts.filter((f) => !f.parentId && (cat === 'all' || f.category === cat));
   const userAdded = state.facts.filter((f) => f.origin === 'user').length;
-
-  const startTailoring = () => {
-    if (state.session) dispatch({ type: 'endSession' });
-    dispatch({ type: 'go', view: 'tailor' });
-  };
 
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -115,7 +111,7 @@ export function Profile() {
       </div>
 
       <div className="space-y-4">
-        <Button variant="primary" className="w-full" onClick={startTailoring}>Start a new tailoring</Button>
+        <StartTailoring profile />
 
         <Card className="p-4">
           <SectionLabel>Resumes</SectionLabel>

@@ -1,3 +1,4 @@
+import { ReviewDialog } from '../../components/ReviewDialog';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { CHAT_FACT, CHAT_SUGGESTION, GAPS, REQUIREMENTS, SUGGESTIONS, TRIMS } from '../../data/demo';
@@ -89,6 +90,7 @@ function Workspace() {
   const [paperView, setPaperView] = useState<PaperView>('marked');
   const [pageHeight, setPageHeight] = useState(0);
   const [roomOpen, setRoomOpen] = useState(false);
+  const [selection, setSelection] = useState<string[] | null>(null);
   const [postingOpen, setPostingOpen] = useState(false);
   const [chatFor, setChatFor] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
@@ -201,7 +203,7 @@ function Workspace() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (postingOpen || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (selection || postingOpen || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
       else if (keys.current && e.key.toLowerCase() === 'a') keys.current.accept();
@@ -235,6 +237,7 @@ function Workspace() {
   const lowRisk = suggestions.filter((s) => isPending(s) && s.kind === 'wording' && !s.flag && !hasPlaceholder(s.suggested));
   const required = reqs.filter((r) => r.type === 'required');
   const reqWithEvidence = required.filter((r) => states[r.id] !== 'none').length;
+  const nextPending = ordered.find(isPending);
   const pendingCount = suggestions.length - decidedCount;
 
   const renderBody = (r: Requirement) => {
@@ -352,7 +355,10 @@ function Workspace() {
             <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'setHint', key: 'howTo', show: true })}>How this works</Button>
           )}
           <Button size="sm" variant="ghost" onClick={() => setPostingOpen(true)}>View posting</Button>
-          <Button size="sm" variant="primary" onClick={() => dispatch({ type: 'setPhase', phase: 'summary' })}>Finish review →</Button>
+          {nextPending && (!active || !isPending(active)) && (
+            <Button size="sm" variant="primary" onClick={() => focusSuggestion(nextPending)}>Next pending ({pendingCount})</Button>
+          )}
+          <Button size="sm" variant={nextPending ? 'secondary' : 'primary'} onClick={() => dispatch({ type: 'setPhase', phase: 'summary' })}>Finish review →</Button>
         </div>
       </div>
 
@@ -449,19 +455,8 @@ function Workspace() {
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-2xl">Evidence map</h2>
                 {lowRisk.length > 0 && (
-                  <Button
-                    size="sm"
-                    title="“Wording only” edits with no flags or placeholders"
-                    onClick={() => {
-                      dispatch({ type: 'decideMany', ids: lowRisk.map((s) => s.id), decision: { status: 'accepted' } });
-                      dispatch({ type: 'toast', text: `Accepted ${lowRisk.map((s) => s.id).join(', ')}. You can undo each one.` });
-                      if (active && lowRisk.includes(active)) {
-                        const next = ordered.find((x) => isPending(x) && !lowRisk.includes(x));
-                        if (next) focusSuggestion(next);
-                      }
-                    }}
-                  >
-                    Accept {lowRisk.length} low-risk
+                  <Button size="sm" onClick={() => setSelection(lowRisk.map(s => s.id))}>
+                    Preview {lowRisk.length} wording {lowRisk.length === 1 ? 'edit' : 'edits'}
                   </Button>
                 )}
               </div>
@@ -549,6 +544,34 @@ function Workspace() {
         </aside>
       </div>
 
+      {selection && (
+        <ReviewDialog title="Choose wording edits" close={() => setSelection(null)}>
+          <p>Uncheck any change you want to review later.</p>
+          {lowRisk.map(s => (
+            <label key={s.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-ink bg-paper p-3">
+              <input type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={selection.includes(s.id)}
+                onChange={e => setSelection(e.target.checked ? [...selection, s.id] : selection.filter(id => id !== s.id))} />
+              <span className="space-y-1">
+                <span className="block text-slate-600"><strong>Current</strong> · {s.current}</span>
+                <span className="block"><strong>Proposed</strong> · {s.suggested}</span>
+                <span className="block text-xs">Evidence · {s.sources.join(', ')}</span>
+              </span>
+            </label>
+          ))}
+          <div className="flex gap-2">
+            <Button variant="primary" disabled={!selection.length} onClick={() => {
+              dispatch({ type: 'decideMany', ids: selection, decision: { status: 'accepted' } });
+              dispatch({ type: 'toast', text: `Applied ${selection.length} wording ${selection.length === 1 ? 'edit' : 'edits'}. You can undo each one.` });
+              if (active && selection.includes(active.id)) {
+                const next = ordered.find(x => isPending(x) && !selection.includes(x.id));
+                if (next) focusSuggestion(next);
+              }
+              setSelection(null);
+            }}>Apply {selection.length} {selection.length === 1 ? 'edit' : 'edits'}</Button>
+            <Button onClick={() => setSelection(null)}>Cancel</Button>
+          </div>
+        </ReviewDialog>
+      )}
       {postingOpen && (
         <Modal title={`${session.company} · ${session.role}`} onClose={() => setPostingOpen(false)} wide>
           {session.link && <p className="mb-3 truncate text-xs text-slate-500">{session.link}</p>}

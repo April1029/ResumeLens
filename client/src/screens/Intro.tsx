@@ -73,7 +73,7 @@ export function Intro() {
             >
               Get started →
             </button>
-            <p className="text-xs text-slate-600">About 3 minutes to set up. You do it once; every application reuses it.</p>
+            <p className="text-xs text-slate-600">About 3 minutes to set up. This demo uses sample data. Refreshing clears your changes.</p>
           </div>
         </div>
       </section>

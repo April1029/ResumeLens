@@ -39,8 +39,12 @@ function Shell() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-3 text-sm">
-          <span className="hidden rounded-full border-2 border-ink bg-blue px-2.5 py-0.5 text-xs font-bold sm:inline">Jordan Lee</span>
-          <button className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => dispatch({ type: 'reset' })}>
+          <span className="hidden rounded-full border-2 border-ink bg-blue px-2.5 py-0.5 text-xs font-bold sm:inline">Demo · Jordan Lee</span>
+          <button className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => {
+            if (window.confirm('Reset demo? This clears all changes, saved copies and application updates from this session. Cancel to keep working.')) {
+              dispatch({ type: 'reset' });
+            }
+          }}>
             Reset demo
           </button>
         </div>
