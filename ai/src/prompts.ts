@@ -43,7 +43,8 @@ export const EXTRACT_REQUIREMENTS_SYSTEM = `You read a job posting and list what
 - company and role as the posting states them (role = the job title). Use "" when the posting does not say.
 - requirements: at most 12, in posting order, ids R1..Rn. text = the requirement as written in the posting (trim list markers, keep the wording). short = 1 to 3 words for a chip (e.g. "REST APIs", "Python", "Code review").
 - type "required" for must-haves (requirements, qualifications, "you have", "must"); "nice" for preferred, bonus or nice-to-have items. When the posting does not say, use "required".
-- One skill or practice per requirement: split "Python or Java, and SQL" into a language requirement and a SQL requirement. Merge exact duplicates.
+- Usually one posting bullet = one requirement. Alternatives joined by "or" are ONE requirement ("Python or Java" stays one item, short "Python or Java"), and so are closely related parts of one practice ("SQL and relational databases", "Git and code review"). Split a bullet only when it joins unrelated skills ("Python, and experience with AWS" becomes two). Merge exact duplicates.
+- Never drop a requirement the posting lists. If there would be more than 12, merge the most closely related ones until 12 fit.
 - Skip company boilerplate, benefits, salary, location, legal and equal-opportunity text, and degree-enrollment lines unless they are the only requirement of that kind.`;
 
 export const CHAT_SYSTEM = `You help a student describe real experience that may satisfy ONE job requirement. ${HONESTY}
