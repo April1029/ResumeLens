@@ -11,18 +11,19 @@ import { LensMark } from '../components/ui';
  * Highlighted phrases are true facts from the sample resume. Don't use “Led a team of 4”:
  * in the demo data that's the overstated wording ResumeLens flags.
  */
-// Spread top → bottom (Education, Experience, two projects, Activities, Skills) so the lens sweeps the whole page.
-const TERMS = ['Data Structures', 'Python', 'GitHub Actions', 'A* search', '80 students', 'PostgreSQL'];
+// Two phrases near the top of the page, so the whole opening fits in about 1 second without the camera racing.
+const TERMS = ['Python', 'GitHub Actions'];
 const TERM_RE = new RegExp(`(${TERMS.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`);
 const ACCENT = '#B7A3FF';
 const ZOOM = 1.14;
-const INTRO = 380; // page fades in, lens appears
-const TRAVEL = 470; // ms per arc between phrases
-const DWELL = 190; // ms the lens rests on a phrase
-const TO_CENTER = 620;
-const HOLD = 180;
-const SETTLE = 950; // lens → logo
-const FADE = 380; // overlay fade after arrival
+// Timeline (ms). Total = INTRO + TERMS × (TRAVEL + DWELL) + TO_CENTER + HOLD + SETTLE + FADE = 1000.
+const INTRO = 80; // page fades in, lens appears
+const TRAVEL = 150; // per arc between phrases
+const DWELL = 50; // the lens rests on a phrase
+const TO_CENTER = 130;
+const HOLD = 30;
+const SETTLE = 250; // lens → logo
+const FADE = 110; // overlay fade after arrival
 
 type Pt = { x: number; y: number };
 type Rect = { x: number; y: number; w: number; h: number };

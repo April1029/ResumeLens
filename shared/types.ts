@@ -81,7 +81,9 @@ export interface Requirement {
 export type SuggestionOp =
   | { kind: 'replace'; bulletId: string }
   | { kind: 'add'; entryId: string }
-  | { kind: 'swap'; removeEntryId: string; entryTitle: string; entryMeta: string; factId: string };
+  | { kind: 'swap'; removeEntryId: string; entryTitle: string; entryMeta: string; factId: string }
+  /** A new entry (e.g. a project the resume doesn't have yet) added at the top of a section; its one bullet is `suggested`. */
+  | { kind: 'entry'; sectionId: string; entryTitle: string; entryMeta: string };
 
 export interface Flag {
   kind: 'stronger' | 'unsupported';
@@ -161,4 +163,6 @@ export interface Session {
   phase: 'review' | 'summary';
   /** The analyze-posting result, saved with the session so a reload doesn't analyze again. */
   analysis?: { suggestions: Suggestion[]; gaps: Gap[]; trims: Trim[] };
+  /** Explore gaps: what the user said for a requirement, and the fact it was saved as (its bullet points cite that fact). */
+  gapAnswers?: Record<string, { answer: string; factId: string }>;
 }

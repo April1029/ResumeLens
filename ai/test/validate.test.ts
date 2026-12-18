@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Fact } from '../../shared/types';
 import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../shared/fixtures/demo';
-import { mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements } from '../src/validate';
+import { mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, nextChildId, sanitizeSuggestion, stripPlaceholders, toRequirements, restoreKnownNumbers, placeNewWork, titleCase, matchTitleStyle, pastTenseLead, withTools, plainWords } from '../src/validate';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];
 const byId = (ids: string[]) => ids.map((id) => facts.find((f) => f.id === id)!);
@@ -55,8 +55,8 @@ test('derived team size: "3 other students" supports "team of 4"', () => {
   assert.deepEqual(checkClaims('Worked in a team of 4', byId(['P1'])), []);
   assert.ok(checkClaims('Worked in a team of 6', byId(['P1'])).length > 0);
 });
-test('detail without claimCheck is dropped unless flagged or it has a [placeholder]; wording never keeps one', () => {
-  assert.equal(sanitizeSuggestion({ ...base, claimCheck: undefined }, ctx).ok, false);
+test('detail lines no longer need a claimCheck; wording never keeps one', () => {
+  assert.ok(sanitizeSuggestion({ ...base, claimCheck: undefined }, ctx).ok);
   assert.ok(sanitizeSuggestion({ ...base, claimCheck: undefined, suggested: 'Wrote [number] REST endpoints in Flask' }, ctx).ok);
   const r = sanitizeSuggestion({ ...base, kind: 'wording' }, ctx);
   assert.ok(r.ok && r.suggestion.claimCheck === undefined);
@@ -152,4 +152,129 @@ test('confirmed list: a suggestion targeting a dropped requirement is dropped by
   const s = SUGGESTIONS[0];
   const r = sanitizeSuggestion({ ...s, reqIds: ['R99'] }, { ...ctx, reqIds: new Set(['R1']) });
   assert.equal(r.ok, false);
+});
+
+const userFact = (details: string[], meta?: string): Fact => ({ id: 'U1', category: 'project', title: 'Caching layer', meta, details, origin: 'user' });
+
+test('restoreKnownNumbers: a number the user gave replaces [number]', () => {
+  const f = userFact(['Added Redis caching that reduced page load time by 25%']);
+  assert.equal(restoreKnownNumbers('Cut page load time by [number] with Redis caching', 'Added caching', [f]), 'Cut page load time by 25% with Redis caching');
+  assert.equal(restoreKnownNumbers('Cut page load time by [number]% with Redis caching', 'Added caching', [f]), 'Cut page load time by 25% with Redis caching');
+});
+
+test('restoreKnownNumbers: a number already in the bullet comes back', () => {
+  assert.equal(restoreKnownNumbers('Collaborated with [number] other students on a group project', 'Worked with 3 other students on group project', []), 'Collaborated with 3 other students on a group project');
+});
+
+test('restoreKnownNumbers: an unrelated number is not used', () => {
+  const f = userFact(['Worked with 3 other students']);
+  assert.equal(restoreKnownNumbers('Wrote unit tests covering [number] API endpoints', 'Wrote unit tests', [f]), 'Wrote unit tests covering [number] API endpoints');
+});
+
+test('restoreKnownNumbers: dates and years are never used', () => {
+  const f = userFact(['Shipped in 2025'], 'Fall 2025');
+  assert.equal(restoreKnownNumbers('Shipped in [number]', 'Shipped it', [f]), 'Shipped in [number]');
+});
+
+test('restoreKnownNumbers: two candidates that both fit stay a placeholder', () => {
+  const f = userFact(['Served 30 students', 'Later served 200 students']);
+  assert.equal(restoreKnownNumbers('Supported [number] students', 'Helped students', [f]), 'Supported [number] students');
+});
+
+test('sanitizeSuggestion fills a known number', () => {
+  const f = userFact(['Reduced page load time by 25%']);
+  const s = { ...SUGGESTIONS[0], kind: 'detail' as const, sources: ['U1'], suggested: 'Reduced page load time by [number]', claimCheck: undefined, flag: undefined };
+  const r = sanitizeSuggestion(s, { ...ctx, facts: [...facts, f] });
+  assert.ok(r.ok);
+  if (r.ok) {
+    assert.equal(r.suggestion.suggested, 'Reduced page load time by 25%');
+  }
+});
+
+test('toRequirements maps a cited resume line id to the fact it came from', () => {
+  const line = MASTER_DOC.sections.flatMap((s) => s.entries).flatMap((e) => e.bullets).find((b) => b.factId)!;
+  const { reqs } = toRequirements([{ id: 'R1', text: 't', short: 's', type: 'required', base: 'clearer', evidence: [line.id], note: '' }], [], facts, MASTER_DOC);
+  assert.deepEqual(reqs[0].evidence, [line.factId]);
+  assert.equal(reqs[0].base, 'clearer');
+});
+
+// ---------- placeNewWork: new work from the gap chat ----------
+const projSec = MASTER_DOC.sections.find((s) => /project/i.test(s.title))!;
+const wms: Fact = { id: 'U1', category: 'project', title: 'Warehouse Management System', details: ['Built it with Java and Spring'], origin: 'user' };
+
+test('placeNewWork: a new project the model attached to another project becomes its own entry', () => {
+  const op = placeNewWork({ kind: 'add', entryId: 'p1' }, wms, MASTER_DOC);
+  assert.deepEqual(op, { kind: 'entry', sectionId: projSec.id, entryTitle: 'Warehouse Management System', entryMeta: '' });
+});
+
+test('placeNewWork: a new entry the model already chose is kept', () => {
+  const op = { kind: 'entry' as const, sectionId: projSec.id, entryTitle: 'Warehouse Management System (Java, Spring)', entryMeta: '' };
+  assert.deepEqual(placeNewWork(op, wms, MASTER_DOC), op);
+});
+
+test('placeNewWork: a section title instead of an id is mapped to the id', () => {
+  const op = placeNewWork({ kind: 'entry', sectionId: 'Projects', entryTitle: 'WMS (Java)', entryMeta: '' }, wms, MASTER_DOC);
+  assert.deepEqual(op, { kind: 'entry', sectionId: projSec.id, entryTitle: 'WMS (Java)', entryMeta: '' });
+  const bad = placeNewWork({ kind: 'entry', sectionId: 'Side work', entryTitle: 'WMS (Java)', entryMeta: '' }, wms, MASTER_DOC);
+  assert.deepEqual(bad, { kind: 'entry', sectionId: projSec.id, entryTitle: 'WMS (Java)', entryMeta: '' });
+});
+
+test('placeNewWork: work that belongs to an existing project goes under that project', () => {
+  const child: Fact = { ...wms, id: 'P1.c', title: 'Wrote the CI pipeline', parentId: 'P1' };
+  const p1 = projSec.entries.find((e) => e.factId === 'P1')!;
+  assert.deepEqual(placeNewWork({ kind: 'add', entryId: 'p2' }, child, MASTER_DOC), { kind: 'add', entryId: p1.id });
+  assert.deepEqual(placeNewWork({ kind: 'entry', sectionId: projSec.id, entryTitle: 'x', entryMeta: '' }, child, MASTER_DOC), { kind: 'add', entryId: p1.id });
+});
+
+test('sanitizeSuggestion: a new entry needs a real section and a title', () => {
+  const base = { id: 'S-9', reqIds: ['R1'], sources: ['P1'], current: '(no bullet yet)', suggested: 'Built a warehouse app with Java', why: 'w', kind: 'detail' as const, claimCheck: 'Did you build it?' };
+  const ctx = { facts: PARSED_FACTS, doc: MASTER_DOC, reqIds: new Set(['R1']) };
+  const ok = sanitizeSuggestion({ ...base, op: { kind: 'entry', sectionId: projSec.id, entryTitle: 'Warehouse Management System', entryMeta: '' } }, ctx);
+  assert.ok(ok.ok);
+  if (ok.ok) { assert.equal(ok.suggestion.fromBank, true); assert.equal(ok.suggestion.current, '(new entry: Warehouse Management System)'); }
+  assert.equal(sanitizeSuggestion({ ...base, op: { kind: 'entry', sectionId: 'nope', entryTitle: 'W', entryMeta: '' } }, ctx).ok, false);
+  assert.equal(sanitizeSuggestion({ ...base, op: { kind: 'entry', sectionId: projSec.id, entryTitle: ' ', entryMeta: '' } }, ctx).ok, false);
+});
+
+test('titleCase capitalizes plain words and keeps tool names and small words', () => {
+  assert.equal(titleCase('warehouse management project (Java, Spring)'), 'Warehouse Management Project (Java, Spring)');
+  assert.equal(titleCase('study helper for the CS 101 course'), 'Study Helper for the CS 101 Course');
+  assert.equal(titleCase('iOS app with node.js'), 'iOS App with Node.js');
+});
+
+test('matchTitleStyle writes a new entry the way its section already does', () => {
+  const t = 'Warehouse Management System (Java, Spring)';
+  assert.equal(matchTitleStyle(t, ['ClubHub: Flask, PostgreSQL, Docker', 'Pathfinder: JavaScript']), 'Warehouse Management System: Java, Spring');
+  assert.equal(matchTitleStyle(t, ['ClubHub (Flask, PostgreSQL, Docker)']), t);
+  assert.equal(matchTitleStyle('Warehouse Management System: Java, Spring', ['ClubHub | Flask, Docker']), 'Warehouse Management System | Java, Spring');
+  assert.equal(matchTitleStyle(t, ['ClubHub', 'Pathfinder Visualizer']), 'Warehouse Management System');
+  assert.equal(matchTitleStyle(t, []), t);
+});
+
+test('placeNewWork matches the section title style and capitalizes the name', () => {
+  const doc = { name: 'N', contact: 'c', sections: [{ id: 'proj', title: 'PROJECTS', entries: [{ id: 'p1', title: 'ClubHub: Flask, PostgreSQL, Docker', bullets: [{ id: 'p1b1', text: 'Built it' }] }] }] };
+  const op = placeNewWork({ kind: 'entry', sectionId: 'proj', entryTitle: 'warehouse management system (Java, Spring)', entryMeta: '' }, wms, doc);
+  assert.deepEqual(op, { kind: 'entry', sectionId: 'proj', entryTitle: 'Warehouse Management System: Java, Spring', entryMeta: '' });
+});
+
+test('pastTenseLead turns an opening base verb into past tense and leaves the rest alone', () => {
+  assert.equal(pastTenseLead('Build a warehouse app'), 'Built a warehouse app');
+  assert.equal(pastTenseLead('Develop the inventory REST API'), 'Developed the inventory REST API');
+  assert.equal(pastTenseLead('Implement the order module'), 'Implemented the order module');
+  assert.equal(pastTenseLead('Create a dashboard'), 'Created a dashboard');
+  assert.equal(pastTenseLead('Plan sprints'), 'Planned sprints');
+  assert.equal(pastTenseLead('Built a warehouse app'), 'Built a warehouse app');
+  assert.equal(pastTenseLead('Inventory REST API in Java'), 'Inventory REST API in Java');
+});
+
+test('withTools adds tools only when the title lists none', () => {
+  assert.equal(withTools('Warehouse Management Project', ['Java', 'Spring']), 'Warehouse Management Project (Java, Spring)');
+  assert.equal(withTools('Warehouse Management Project: Java', ['Java', 'Spring']), 'Warehouse Management Project: Java');
+  assert.equal(withTools('Warehouse Management Project', []), 'Warehouse Management Project');
+});
+
+test('plainWords removes banned buzzwords and keeps the sentence readable', () => {
+  assert.equal(plainWords('Developed a frontend using React Router for seamless page navigation'), 'Developed a frontend using React Router for page navigation');
+  assert.equal(plainWords('Leveraged Spring to build a robust, scalable API'), 'Used Spring to build a scalable API');
+  assert.equal(plainWords('Utilized Docker to ship services'), 'Used Docker to ship services');
 });

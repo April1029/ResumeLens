@@ -24,6 +24,14 @@ export interface ChatResponse {
   requirementUpdate: { reqId: string; base: EvidenceState; evidence: string[] } | null;
 }
 
+/** Explore gaps: one answer becomes a saved fact and 1-3 bullet points, or a question when it has no concrete detail yet. */
+export interface GapBulletsResponse {
+  needMore: string;
+  fact: Fact | null;
+  suggestions: Suggestion[];
+  requirementUpdate: { reqId: string; base: EvidenceState; evidence: string[] } | null;
+}
+
 export interface ClaimWarning { kind: 'stronger' | 'unsupported' | 'new-detail'; span: string; message: string }
 export interface CheckClaimsResponse { warnings: ClaimWarning[]; addsNewDetail: boolean }
 
@@ -277,6 +285,12 @@ export const chat = (
   input: { requirement: Requirement; message: string; history?: ChatTurn[]; facts: Fact[]; doc: ResumeDoc; existingSuggestionIds?: string[] },
   opts?: CallOptions,
 ) => post<ChatResponse>('/chat', input, { timeoutMs: 90_000, ...opts });
+
+/** 3b. Explore gaps: turn the user's answer into a fact plus 1-3 bullet points that cite it. */
+export const gapBullets = (
+  input: { requirement: Requirement; answer: string; facts: Fact[]; doc: ResumeDoc; existingSuggestionIds?: string[] },
+  opts?: CallOptions,
+) => post<GapBulletsResponse>('/gap-bullets', input, { timeoutMs: 90_000, ...opts });
 
 /**
  * 4. Check edited suggestion text against its facts. `fast` = rules only, instant, fine on every typing pause;

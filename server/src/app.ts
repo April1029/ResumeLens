@@ -17,7 +17,7 @@ import { MAX_FILE_BYTES, extractText } from './upload/extractText';
 import type { R as Z } from './zod';
 
 /** The ai/ functions the routes call. Tests pass fakes so no model is called. */
-export type Ai = Pick<typeof ai, 'parseResume' | 'extractRequirements' | 'analyzePosting' | 'chat' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
+export type Ai = Pick<typeof ai, 'parseResume' | 'extractRequirements' | 'analyzePosting' | 'chat' | 'gapBullets' | 'checkClaimsAI' | 'detailQuestions' | 'extractFact'>;
 
 export interface AppOptions {
   ai?: Ai;
@@ -95,6 +95,11 @@ export function createApp({
   });
   app.post('/api/chat', costly, route(R.ChatRequest, async (i) => {
     const { notes: _notes, ...out } = await fns.chat(i);
+    return out;
+  }));
+  app.post('/api/gap-bullets', costly, route(R.GapBulletsRequest, async (i) => {
+    const { notes, ...out } = await fns.gapBullets(i);
+    if (notes.length) console.log(`gap-bullets ${i.requirement.id}: ${notes.join('; ')}`);
     return out;
   }));
   app.post('/api/check-claims', costly, route(R.CheckClaimsRequest, async ({ mode, ...i }) => {

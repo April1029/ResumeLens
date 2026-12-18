@@ -17,6 +17,7 @@ export type Checks = [
   Assert<Same<Out<'extractRequirements'>, Api.ExtractRequirementsResponse>>,
   Assert<Same<Sent<Out<'analyzePosting'>>, Api.AnalyzePostingResponse>>,
   Assert<Same<Sent<Out<'chat'>>, Api.ChatResponse>>,
+  Assert<Same<Sent<Out<'gapBullets'>>, Api.GapBulletsResponse>>,
   Assert<Same<Sent<Out<'checkClaimsAI'>>, Api.CheckClaimsResponse>>,
   Assert<Same<Out<'detailQuestions'>, Api.DetailQuestionsResponse>>,
   Assert<Same<Out<'extractFact'>, Api.ExtractFactResponse>>,

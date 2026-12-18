@@ -15,7 +15,7 @@ let behavior: 'ok' | 'model_error' | 'input_error' | 'slow' = 'ok';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const unused = async () => { throw new Error('unused'); };
 const fake: Ai = {
-  parseResume: unused, extractRequirements: unused, chat: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
+  parseResume: unused, extractRequirements: unused, chat: unused, gapBullets: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
   analyzePosting: async (_i, opts) => {
     opts?.onProgress?.('reading');
     if (behavior === 'input_error') throw new InputError('The fact bank is empty.');

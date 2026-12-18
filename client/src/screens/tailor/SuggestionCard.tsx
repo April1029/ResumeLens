@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Decision, Fact, Requirement, Suggestion } from '../../types';
-import { Button, Chip, FlagBanner } from '../../components/ui';
-import { checkClaims, diffWords, finalText, hasPlaceholder } from '../../lib/resume';
-import { useStore } from '../../state/store';
+import type { Decision, Requirement, Suggestion } from '../../types';
+import { Button, FlagBanner } from '../../components/ui';
+import { diffWords, finalText, hasPlaceholder } from '../../lib/resume';
 
 interface Props {
   s: Suggestion;
@@ -13,7 +12,6 @@ interface Props {
   onNext: () => void;
   /** The row this card is shown under; other requirements it covers are listed as "also covers". */
   primaryReqId: string;
-  facts: Fact[];
   reqs: Requirement[];
   onDecide: (d: Decision) => void;
   onUndo: () => void;
@@ -21,23 +19,20 @@ interface Props {
   registerKeys: (h: { accept: () => void; edit: () => void; skip: () => void } | null) => void;
   /** One-time explanation of what the red flag means. */
   showFlagHint?: boolean;
+  /** Set for bullet points written from a gap answer: a compact card that says where the line goes ("Projects · ClubHub"). */
+  addsTo?: string;
 }
 
 /** One suggestion, embedded inside its requirement row in the evidence map. */
-export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId, facts, reqs, onDecide, onUndo, registerKeys, showFlagHint = false }: Props) {
+export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId, reqs, onDecide, onUndo, registerKeys, showFlagHint = false, addsTo }: Props) {
   const [mode, setMode] = useState<'view' | 'edit' | 'confirm'>('view');
   const [draft, setDraft] = useState(s.suggested);
-  const [pendingText, setPendingText] = useState<string | null>(null);
-  const [openFact, setOpenFact] = useState<string | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
   const [editError, setEditError] = useState('');
   const footerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMode('view');
     setDraft(decision?.text ?? s.suggested);
-    setPendingText(null);
-    setConfirmed(false);
     setEditError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.id]);
@@ -47,41 +42,18 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
     if (mode !== 'view') footerRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [mode]);
 
-  const sources = facts.filter((f) => s.sources.includes(f.id));
-  const { dispatch } = useStore();
-
-  /** Save the user's own new detail as a child fact of the line's main source, so later suggestions can use it. */
-  const saveAsFact = (text: string) => {
-    const anchor = sources[0];
-    const parentId = anchor?.parentId ?? anchor?.id ?? s.sources[0];
-    const parent = facts.find((f) => f.id === parentId);
-    const taken = new Set(facts.map((f) => f.id));
-    let i = 1;
-    while (taken.has(`${parentId}.${String.fromCharCode(96 + i)}`)) i++;
-    const id = `${parentId}.${String.fromCharCode(96 + i)}`;
-    dispatch({
-      type: 'addFacts',
-      facts: [{ id, parentId, category: parent?.category ?? 'project', title: 'Added while tailoring', details: [text], origin: 'user' }],
-    });
-    dispatch({ type: 'toast', text: `Saved to your fact bank as ${id}` });
-    return id;
-  };
-  const draftWarnings = mode === 'edit' ? checkClaims(draft, sources) : [];
   const decided = !!decision && decision.status !== 'pending';
   const skipped = decision?.status === 'skipped';
   const alsoCovers = reqs.filter((r) => s.reqIds.includes(r.id) && r.id !== primaryReqId);
 
-  // "Adds detail" cards need a yes/no truth check; any [placeholder] must be filled in or removed first.
-  const needsCheck = s.kind === 'detail' && !!s.claimCheck && !s.flag;
-  const phBlock = hasPlaceholder(s.suggested);
-  const blocked = phBlock || (needsCheck && !confirmed);
+  // Any [placeholder] must be filled in or removed first.
+  const blocked = hasPlaceholder(s.suggested);
 
   const accept = () => {
     if (blocked) return;
     if (s.flag) {
-      setPendingText(null);
       setMode('confirm');
-    } else onDecide({ status: 'accepted', confirmed: needsCheck || undefined });
+    } else onDecide({ status: 'accepted' });
   };
   const saveEdit = () => {
     const text = draft.trim();
@@ -91,10 +63,8 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
       return;
     }
     setEditError('');
-    if (checkClaims(text, sources).length) {
-      setPendingText(text);
-      setMode('confirm');
-    } else onDecide({ status: 'edited', text });
+    // The user's own words: save them as written, with no extra check.
+    onDecide({ status: 'edited', text });
   };
 
   useEffect(() => {
@@ -126,6 +96,11 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
         </div>
       )}
 
+      {addsTo ? (
+        <p className="text-xs text-slate-600">
+          Adds to <strong className="text-ink">{addsTo}</strong>
+        </p>
+      ) : (
       <div className="flex items-center justify-between gap-2 text-xs text-slate-600">
         <span className="flex flex-wrap items-center gap-2">
           <span
@@ -148,10 +123,11 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
             </span>
           )}
       </div>
+      )}
 
       {/* Before → after in one block */}
       <div className="rounded-lg bg-accent-soft px-3 py-2.5">
-        <OldLine s={s} diff={diff} />
+        {!addsTo && <OldLine s={s} diff={diff} />}
         {mode === 'edit' ? (
           <textarea
             autoFocus
@@ -161,8 +137,8 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
             onChange={(e) => setDraft(e.target.value)}
           />
         ) : (
-          <p className="mt-1 text-sm font-medium text-ink">
-            <span aria-hidden className="mr-1 text-slate-500">→</span>
+          <p className={`text-sm font-medium text-ink ${addsTo ? '' : 'mt-1'}`}>
+            {!addsTo && <span aria-hidden className="mr-1 text-slate-500">→</span>}
             {diff
               ? diff
                   .filter((d) => d.op !== '-')
@@ -184,50 +160,11 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
       </div>
       {editError && <p className="text-xs font-bold text-ink">{editError}</p>}
 
-      {mode === 'edit' && (
-        <div aria-live="polite">
-          {draftWarnings.length > 0 ? (
-            <div className="rounded-lg border-2 border-dashed border-slate-400 px-3 py-2 text-xs text-slate-700">
-              <p className="font-bold text-ink">Not in your fact bank yet</p>
-              <ul className="mt-0.5 space-y-0.5">
-                {draftWarnings.map((w) => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
-              <p className="mt-1">That’s fine if it’s true. You can save it as a fact when you save the edit.</p>
-            </div>
-          ) : (
-            <p className="text-xs font-bold text-found-strong">✓ Nothing goes beyond your facts</p>
-          )}
-        </div>
-      )}
-
-      {/* Source + why, as two quiet lines */}
-      <div className="space-y-1 text-xs text-slate-600">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span>{s.fromBank ? '◆ From your bank:' : 'Based on'}</span>
-          {sources.map((f) => (
-            <button
-              key={f.id}
-              className="inline-flex items-center gap-1 rounded-md px-1 hover:bg-cream"
-              onClick={() => setOpenFact(openFact === f.id ? null : f.id)}
-              aria-expanded={openFact === f.id}
-              title={f.details.join(' · ')}
-            >
-              <Chip className={f.origin === 'user' ? 'bg-bank' : ''}>{f.id}</Chip>
-              <span className="text-ink">{f.title}</span>
-            </button>
-          ))}
-        </div>
-        {openFact && (
-          <ul className="ml-4 list-disc space-y-0.5 pl-3">
-            {sources.find((f) => f.id === openFact)?.details.map((d) => <li key={d}>{d}</li>)}
-          </ul>
-        )}
-        <p>
+      {!addsTo && (
+        <p className="text-xs text-slate-600">
           <span className="font-bold text-ink">Why:</span> {s.why}
         </p>
-      </div>
+      )}
 
       {s.flag && !(decided && decision?.usedSafer) && (
         <FlagBanner title={s.flag.kind === 'stronger' ? 'Stronger than your facts' : 'Not in your facts'}>
@@ -249,26 +186,6 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
       {!decided && (
         <div ref={footerRef}>
           {mode === 'confirm' ? (
-            pendingText ? (
-              // Your own edit added something new: a neutral question, plus the option to keep it as a fact.
-              <div className="space-y-2 rounded-lg border-2 border-dashed border-ink bg-paper px-3 py-2.5" role="group" aria-label="Confirm your new detail">
-                <p className="text-sm">
-                  <strong>Is this accurate?</strong> Your version adds something your fact bank doesn’t have yet.
-                </p>
-                <ul className="text-xs text-slate-600">
-                  {checkClaims(pendingText, sources).map((w) => (
-                    <li key={w}>· {w}</li>
-                  ))}
-                </ul>
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant="primary" onClick={() => onDecide({ status: 'edited', text: pendingText, savedFact: saveAsFact(pendingText) })}>
-                    Yes, save it to my facts
-                  </Button>
-                  <Button size="sm" onClick={() => onDecide({ status: 'edited', text: pendingText })}>Yes, just here</Button>
-                  <Button size="sm" variant="ghost" onClick={() => setMode('edit')}>Go back</Button>
-                </div>
-              </div>
-            ) : (
               // Accepting flagged wording: the red flag above already explains why; this is just the question.
               <div className="space-y-2 rounded-lg border-2 border-dashed border-ink bg-paper px-3 py-2.5" role="group" aria-label="Confirm wording">
                 <p className="text-sm">
@@ -282,7 +199,6 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
                   <Button size="sm" variant="ghost" onClick={() => setMode('view')}>Go back</Button>
                 </div>
               </div>
-            )
           ) : mode === 'edit' ? (
             <div className="flex gap-2">
               <Button variant="primary" onClick={saveEdit} disabled={!draft.trim()}>Save edit</Button>
@@ -290,17 +206,9 @@ export function SuggestionCard({ s, decision, pos, onPrev, onNext, primaryReqId,
             </div>
           ) : (
             <div className="space-y-2.5">
-            {needsCheck && (
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border-2 border-dashed border-ink bg-paper px-3 py-2 text-sm">
-                <input type="checkbox" className="mt-0.5" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-                <span>
-                  <strong>Is this true?</strong> {s.claimCheck}
-                </span>
-              </label>
-            )}
             {blocked && (
               <p className="text-xs text-slate-600" aria-live="polite">
-                {phBlock ? 'Choose Edit to fill in or remove the highlighted [placeholder].' : 'Tick “Is this true?” to accept.'}
+                Choose Edit to fill in or remove the highlighted [placeholder].
               </p>
             )}
             <div className="grid grid-cols-3 gap-2">
@@ -336,7 +244,7 @@ function WithPlaceholders({ text }: { text: string }) {
 
 /** The current line, with removed words struck through (or the whole line, when nothing lines up word for word). */
 function OldLine({ s, diff }: { s: Suggestion; diff: ReturnType<typeof diffWords> | null }) {
-  if (s.op.kind === 'add') return <p className="text-sm italic text-slate-500">{s.current}</p>;
+  if (s.op.kind === 'add' || s.op.kind === 'entry') return <p className="text-sm italic text-slate-500">{s.current}</p>;
   if (!diff) return <p className="text-sm text-slate-500 line-through decoration-slate-400">{s.current}</p>;
   return (
     <p className="text-sm text-slate-500">

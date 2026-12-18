@@ -1,58 +1,108 @@
-// Export a resume as PDF (the browser's print dialog, "Save as PDF") or as a Word file (.docx).
+// Export a resume as a PDF or a Word file (.docx), built in the browser and downloaded.
 import type { ResumeDoc } from '../types';
 
 const fileName = (name: string, ext: string) => `${name.trim().replace(/[^\w\- ]+/g, '').replace(/\s+/g, '-') || 'resume'}.${ext}`;
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-
-/** The resume as a standalone print page, laid out like the on-screen paper (Letter, 0.5in margins, serif). */
-export function resumeHtml(doc: ResumeDoc, title: string): string {
-  const sections = doc.sections
-    .map(
-      (s) => `<section><h2>${esc(s.title)}</h2>${s.entries
-        .map(
-          (e) => `<div class="entry">${e.title ? `<div class="head"><strong>${esc(e.title)}</strong><em>${esc(e.meta ?? '')}</em></div>` : ''}${
-            e.bullets.length ? `<ul>${e.bullets.map((b) => `<li>${esc(b.text)}</li>`).join('')}</ul>` : ''
-          }</div>`,
-        )
-        .join('')}</section>`,
-    )
-    .join('');
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-@page { size: letter; margin: 0.5in; }
-* { box-sizing: border-box; }
-body { margin: 0; font: 11pt/1.3 Georgia, 'Times New Roman', serif; color: #1a1a1a; }
-header { text-align: center; margin-bottom: 10pt; }
-h1 { font-size: 18pt; margin: 0; }
-.contact { font-size: 9.5pt; color: #555; margin-top: 2pt; }
-h2 { font-size: 9.5pt; text-transform: uppercase; letter-spacing: 0.12em; border-bottom: 1px solid #999; margin: 10pt 0 4pt; padding-bottom: 2pt; }
-.entry { margin-bottom: 6pt; break-inside: avoid; }
-.head { display: flex; justify-content: space-between; gap: 12pt; }
-.head em { font-size: 9.5pt; color: #555; white-space: nowrap; }
-ul { margin: 1pt 0 0; padding-left: 14pt; }
-li { margin: 0; }
-</style></head><body><header><h1>${esc(doc.name)}</h1>${doc.contact ? `<div class="contact">${esc(doc.contact)}</div>` : ''}</header>${sections}</body></html>`;
+function download(blob: Blob, file: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Opens the print dialog for the resume; the user picks "Save as PDF". */
-export function exportPdf(doc: ResumeDoc, name: string) {
-  const frame = document.createElement('iframe');
-  frame.setAttribute('aria-hidden', 'true');
-  frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-  document.body.appendChild(frame);
-  const w = frame.contentWindow!;
-  w.document.open();
-  // The print page's title becomes the suggested PDF file name.
-  w.document.write(resumeHtml(doc, fileName(name, 'pdf').replace(/\.pdf$/, '')));
-  w.document.close();
-  const done = () => setTimeout(() => frame.remove(), 1000);
-  w.addEventListener('afterprint', done);
-  setTimeout(() => {
-    w.focus();
-    w.print();
-    // Some browsers don't fire afterprint for an iframe.
-    setTimeout(done, 60_000);
-  }, 100);
+/**
+ * Builds a real PDF (selectable text, US Letter, 0.5in margins, Times) in the browser and downloads it.
+ * Laid out like the on-screen paper. The library loads only when first used.
+ */
+export async function exportPdf(doc: ResumeDoc, name: string) {
+  const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
+  const pdf = await PDFDocument.create();
+  pdf.setTitle(name);
+  pdf.setCreator('ResumeLens');
+  const [regular, bold, italic] = await Promise.all([
+    pdf.embedFont(StandardFonts.TimesRoman),
+    pdf.embedFont(StandardFonts.TimesRomanBold),
+    pdf.embedFont(StandardFonts.TimesRomanItalic),
+  ]);
+  // Standard fonts only cover WinAnsi: swap or drop anything else so one odd character can't break the export.
+  const supported = new Set(regular.getCharacterSet());
+  const clean = (t: string) =>
+    [...t.replace(/[\u2010-\u2012]/g, '-').replace(/\u00a0/g, ' ')].filter((c) => supported.has(c.codePointAt(0)!) || c === '\n').join('');
+
+  const W = 612, H = 792, M = 36, INK = rgb(0.1, 0.1, 0.1), GREY = rgb(0.33, 0.33, 0.33);
+  let page = pdf.addPage([W, H]);
+  let y = H - M;
+  const need = (h: number) => {
+    if (y - h < M) {
+      page = pdf.addPage([W, H]);
+      y = H - M;
+    }
+  };
+  const wrap = (text: string, font: typeof regular, size: number, width: number) => {
+    const lines: string[] = [];
+    let line = '';
+    for (const word of clean(text).split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (font.widthOfTextAtSize(next, size) <= width || !line) line = next;
+      else {
+        lines.push(line);
+        line = word;
+      }
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const centered = (text: string, font: typeof regular, size: number, color = INK) => {
+    for (const l of wrap(text, font, size, W - 2 * M)) {
+      need(size * 1.25);
+      y -= size;
+      page.drawText(l, { x: (W - font.widthOfTextAtSize(l, size)) / 2, y, size, font, color });
+      y -= size * 0.25;
+    }
+  };
+
+  centered(doc.name, bold, 18);
+  if (doc.contact) {
+    y -= 2;
+    centered(doc.contact, regular, 9.5, GREY);
+  }
+  y -= 6;
+  for (const s of doc.sections) {
+    need(34);
+    y -= 17;
+    page.drawText(clean(s.title.toUpperCase()), { x: M, y, size: 9.5, font: bold, color: INK });
+    y -= 3.5;
+    page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.6, color: rgb(0.6, 0.6, 0.6) });
+    y -= 4;
+    for (const e of s.entries) {
+      if (e.title) {
+        const meta = clean(e.meta ?? '');
+        const metaW = meta ? italic.widthOfTextAtSize(meta, 9.5) : 0;
+        const titleLines = wrap(e.title, bold, 11, W - 2 * M - metaW - 12);
+        need(14 * titleLines.length + 14);
+        y -= 13;
+        titleLines.forEach((l, i) => {
+          if (i) y -= 13;
+          page.drawText(l, { x: M, y, size: 11, font: bold, color: INK });
+        });
+        if (meta) page.drawText(meta, { x: W - M - metaW, y: y + (titleLines.length - 1) * 13, size: 9.5, font: italic, color: GREY });
+      }
+      for (const b of e.bullets) {
+        const lines = wrap(b.text, regular, 11, W - 2 * M - 12);
+        lines.forEach((l, i) => {
+          need(14);
+          y -= 13.5;
+          if (i === 0) page.drawText('•', { x: M + 2, y, size: 11, font: regular, color: INK });
+          page.drawText(l, { x: M + 12, y, size: 11, font: regular, color: INK });
+        });
+      }
+      y -= 4;
+    }
+  }
+  const bytes = await pdf.save();
+  download(new Blob([bytes as BlobPart], { type: 'application/pdf' }), fileName(name, 'pdf'));
 }
 
 /** Builds a Word file in the browser and downloads it. The library loads only when first used. */
@@ -93,11 +143,5 @@ export async function exportDocx(doc: ResumeDoc, name: string) {
     },
     sections: [{ properties: { page: { size: { width: 12240, height: 15840 }, margin: { top: 720, bottom: 720, left: 720, right: 720 } } }, children }],
   });
-  const blob = await Packer.toBlob(file);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName(name, 'docx');
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  download(await Packer.toBlob(file), fileName(name, 'docx'));
 }
