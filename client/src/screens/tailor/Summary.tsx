@@ -80,7 +80,7 @@ export function Summary({ suggestions, decisions, tailored, company, role, link,
         ? { id: `app-${Date.now()}`, company, role, link, date: new Date().toISOString().slice(0, 10), versionName, status: 'applied' }
         : undefined,
     });
-    dispatch({ type: 'toast', text: applied ? `Saved “${versionName}” and logged your application` : `Saved “${versionName}” to your resumes` });
+    dispatch({ type: 'toast', text: applied ? `Saved “${versionName}” and logged your application` : `Saved “${versionName}”. It’s under Resumes, highlighted.` });
   };
 
   if (compare && baseDoc)

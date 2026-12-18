@@ -27,6 +27,8 @@ export interface State {
   parseInput: { file: File } | { text: string } | null;
   /** Signed-in account, or null. Saved data syncs only when signed in. */
   user: User | null;
+  /** The version saved a moment ago, highlighted in Profile until the user moves on. */
+  justSaved: string | null;
 }
 
 const hintsOn = typeof window === 'undefined' || new URLSearchParams(window.location.search).get('hints') !== 'off';
@@ -47,6 +49,7 @@ export const initialState: State = {
   mode: 'demo',
   parseInput: null,
   user: null,
+  justSaved: null,
 };
 
 export type Action =
@@ -117,7 +120,7 @@ function reducer(state: State, a: Action): State {
     case 'finishOnboarding':
       return { ...state, stage: 'app', view: 'tailor' };
     case 'go':
-      return { ...state, view: a.view };
+      return { ...state, view: a.view, justSaved: null };
     case 'startSession':
       return { ...state, view: 'tailor', session: { ...a.session, decisions: {}, extraSuggestions: [], hidden: [], phase: 'review' } };
     case 'decide':
@@ -149,6 +152,7 @@ function reducer(state: State, a: Action): State {
         applications: a.application ? [...state.applications, a.application] : state.applications,
         session: null,
         view: a.application ? 'applications' : 'profile',
+        justSaved: a.version.id,
       };
     case 'setStatus':
       return { ...state, applications: state.applications.map((x) => (x.id === a.id ? { ...x, status: a.status } : x)) };

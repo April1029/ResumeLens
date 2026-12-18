@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../state/store';
 import type { Fact, FactCategory, Version } from '../types';
 import { Button, Card, Chip, Modal, SectionLabel } from '../components/ui';
@@ -24,6 +24,11 @@ export function Profile() {
 
   const top = state.facts.filter((f) => !f.parentId && (cat === 'all' || f.category === cat));
   const userAdded = state.facts.filter((f) => f.origin === 'user').length;
+
+  // Bring the copy saved a moment ago into view, once.
+  useEffect(() => {
+    if (state.justSaved) document.getElementById(`version-${state.justSaved}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [state.justSaved]);
 
   const startTailoring = () => {
     if (state.session) dispatch({ type: 'endSession' });
@@ -121,11 +126,16 @@ export function Profile() {
           <SectionLabel>Resumes</SectionLabel>
           <ul className="mt-2 space-y-2">
             {state.versions.map((v) => (
-              <li key={v.id} className="flex items-center justify-between gap-2 border-2 border-ink bg-cream p-2.5">
+              <li
+                key={v.id}
+                id={`version-${v.id}`}
+                className={`flex items-center justify-between gap-2 border-2 border-ink p-2.5 ${v.id === state.justSaved ? 'bg-accent-soft shadow-brut-sm' : 'bg-cream'}`}
+              >
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-sm font-medium">
                     {v.name}
                     {v.isDefault && <Chip className="bg-accent">Default</Chip>}
+                    {v.id === state.justSaved && <Chip className="shrink-0 whitespace-nowrap bg-found">Just saved</Chip>}
                   </div>
                   <div className="truncate text-xs text-slate-500">
                     {v.kind === 'master' ? 'Master · never changed by tailoring' : v.kind === 'role' ? `Role version · ${v.note}` : `Job copy · ${v.note}`}
