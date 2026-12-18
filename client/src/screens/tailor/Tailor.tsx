@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
 import { CHAT_FACT, CHAT_SUGGESTION, GAPS, REQUIREMENTS, SUGGESTIONS, TRIMS } from '../../data/demo';
-import type { Bullet, Decision, EvidenceState, Requirement, Suggestion } from '../../types';
+import type { Bullet, Decision, EvidenceState, Fact, Gap, Requirement, Suggestion, Trim } from '../../types';
+import { chat as chatApi, userMessage } from '../../lib/api';
 import { applyDecisions, availableSuggestions, hasPlaceholder, originalMarks, reqState } from '../../lib/resume';
 import { LINE_H, PAGE_LIMIT, ResumePaper } from '../../components/ResumePaper';
 import { Button, Chip, EVIDENCE, EvidenceSwatch, Modal, PRESSABLE } from '../../components/ui';
@@ -14,6 +15,8 @@ const CHAT_SCRIPT = [
   'We actually put ClubHub on AWS for our final demo.',
   'I launched an EC2 instance and ran our Docker Compose setup on it. It was up for about two weeks.',
 ];
+
+const DEMO_ANALYSIS = { suggestions: SUGGESTIONS, gaps: GAPS, trims: TRIMS };
 
 type Group = 'decide' | 'explore' | 'covered';
 type PaperView = 'marked' | 'clean' | 'original';
@@ -51,11 +54,14 @@ function Workspace() {
   const base = state.versions.find((v) => v.id === session.baseVersionId) ?? state.versions[0];
   // Requirements as the user confirmed them on the posting check (removed ones are gone, required/nice may be switched).
   const reqs = session.requirements ?? REQUIREMENTS;
+  // Live sessions carry the server's analysis; the scripted demo uses the fixed Lumen Labs data.
+  const live = !!session.analysis;
+  const analysis = session.analysis ?? DEMO_ANALYSIS;
 
   const suggestions = useMemo(
     () =>
-      availableSuggestions([...SUGGESTIONS, ...session.extraSuggestions], state.facts).filter((s) => reqs.some((r) => r.id === primaryOf(s))),
-    [session.extraSuggestions, state.facts, reqs],
+      availableSuggestions([...analysis.suggestions, ...session.extraSuggestions], state.facts).filter((s) => reqs.some((r) => r.id === primaryOf(s))),
+    [analysis.suggestions, session.extraSuggestions, state.facts, reqs],
   );
   const decisions = session.decisions;
   const tailored = useMemo(() => applyDecisions(base.doc, suggestions, decisions, session.hidden), [base.doc, suggestions, decisions, session.hidden]);
@@ -93,6 +99,9 @@ function Workspace() {
   const [chatFor, setChatFor] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [chatStep, setChatStep] = useState(0);
+  const [chatBusy, setChatBusy] = useState(false);
+  /** The fact the chat saved for the open requirement, shown above the suggestion it made possible. */
+  const [chatFact, setChatFact] = useState<Fact | null>(null);
   const keys = useRef<{ accept: () => void; edit: () => void; skip: () => void } | null>(null);
   const registerKeys = useCallback((h: typeof keys.current) => (keys.current = h), []);
 
@@ -168,10 +177,39 @@ function Workspace() {
     if (chatFor !== r.id) {
       setChat([{ role: 'assistant', text: `Tell me about any real experience with ${r.short}. I’ll save it as a fact in your bank; I won’t edit your resume directly.` }]);
       setChatStep(0);
+      setChatFact(null);
+    }
+  };
+
+  const sendLiveChat = async (text: string) => {
+    const req = reqs.find((r) => r.id === chatFor);
+    if (!req || chatBusy) return;
+    const msgs: ChatMessage[] = [...chat, { role: 'user', text }];
+    setChat(msgs);
+    setChatBusy(true);
+    try {
+      const r = await chatApi({
+        requirement: req,
+        message: text,
+        history: chat.map((m) => ({ role: m.role, text: m.text })).slice(-20),
+        facts: state.facts,
+        doc: base.doc,
+        existingSuggestionIds: [...analysis.suggestions, ...session.extraSuggestions].map((x) => x.id),
+      });
+      if (r.newFact) dispatch({ type: 'addFacts', facts: [r.newFact] });
+      if (r.suggestion) dispatch({ type: 'addSuggestion', suggestion: r.suggestion });
+      if (r.requirementUpdate) dispatch({ type: 'updateRequirement', ...r.requirementUpdate });
+      if (r.newFact) setChatFact(r.newFact);
+      setChat([...msgs, { role: 'assistant', text: r.reply, fact: r.newFact ?? undefined, suggestionId: r.suggestion?.id }]);
+    } catch (e) {
+      setChat([...msgs, { role: 'assistant', text: `Sorry, that didn’t go through. ${userMessage(e)}` }]);
+    } finally {
+      setChatBusy(false);
     }
   };
 
   const sendChat = (text: string) => {
+    if (live) return void sendLiveChat(text);
     const msgs: ChatMessage[] = [...chat, { role: 'user', text }];
     if (chatFor !== 'R10') {
       msgs.push({
@@ -184,6 +222,7 @@ function Workspace() {
     } else if (chatStep === 1) {
       dispatch({ type: 'addFacts', facts: [CHAT_FACT] });
       dispatch({ type: 'addSuggestion', suggestion: CHAT_SUGGESTION });
+      setChatFact(CHAT_FACT);
       msgs.push({
         role: 'assistant',
         text: 'Thanks. I saved that as a fact. AWS / cloud is now “In your bank,” and I drafted one suggestion from it.',
@@ -241,14 +280,14 @@ function Workspace() {
     const list = rowSugs(r.id);
     if (list.length && active) {
       const i = list.indexOf(active);
-      const fromChat = chatFor === r.id && chatStep === 2;
+      const fromChat = chatFor === r.id && chatFact && active.sources.includes(chatFact.id) ? chatFact : null;
       return (
         <>
         {fromChat && (
           <div className="flex items-start gap-2 rounded-xl border-2 border-ink bg-bank-soft p-2.5 text-xs" role="status">
-            <Chip className="bg-bank">{CHAT_FACT.id}</Chip>
+            <Chip className="bg-bank">{fromChat.id}</Chip>
             <span>
-              <strong>Saved to your fact bank from chat:</strong> {CHAT_FACT.title}. Here’s the suggestion it made possible.
+              <strong>Saved to your fact bank from chat:</strong> {fromChat.title}. Here’s the suggestion it made possible.
             </span>
           </div>
         )}
@@ -273,6 +312,7 @@ function Workspace() {
     return (
       <GapBody
         r={r}
+        gap={analysis.gaps.find((g) => g.reqId === r.id)}
         chatOpen={chatFor === r.id}
         onChat={() => openChatFor(r)}
         chat={
@@ -281,8 +321,9 @@ function Workspace() {
               <ChatPanel
                 req={r}
                 messages={chat}
-                quickReplies={r.id === 'R10' && chatStep < 2 ? [CHAT_SCRIPT[chatStep]] : []}
+                quickReplies={!live && r.id === 'R10' && chatStep < 2 ? [CHAT_SCRIPT[chatStep]] : []}
                 onSend={sendChat}
+                busy={chatBusy}
                 onOpenSuggestion={(id) => {
                   const s = suggestions.find((x) => x.id === id);
                   if (s) focusSuggestion(s);
@@ -416,7 +457,7 @@ function Workspace() {
                 ))}
               </div>
             </div>
-            {paperView !== 'original' && roomOpen && (pageHeight > PAGE_LIMIT || session.hidden.length > 0) && <MakeRoom hidden={session.hidden} base={base.doc} onToggle={(id) => dispatch({ type: 'toggleTrim', bulletId: id })} />}
+            {paperView !== 'original' && roomOpen && (pageHeight > PAGE_LIMIT || session.hidden.length > 0) && <MakeRoom trims={analysis.trims} hidden={session.hidden} base={base.doc} onToggle={(id) => dispatch({ type: 'toggleTrim', bulletId: id })} />}
           </div>
           {paperView === 'original' ? (
             // Not measured: the fit meter always describes the tailored copy.
@@ -580,9 +621,8 @@ function EvidenceBody({ r }: { r: Requirement }) {
   );
 }
 
-function GapBody({ r, chatOpen, onChat, chat }: { r: Requirement; chatOpen: boolean; onChat: () => void; chat: ReactNode }) {
+function GapBody({ r, gap, chatOpen, onChat, chat }: { r: Requirement; gap: Gap | undefined; chatOpen: boolean; onChat: () => void; chat: ReactNode }) {
   const { state, dispatch } = useStore();
-  const gap = GAPS.find((g) => g.reqId === r.id);
   const [reframeOpen, setReframeOpen] = useState(false);
   const onList = state.learning.some((l) => l.reqShort === r.short);
 
@@ -639,12 +679,12 @@ function FitMeter({ textEnd }: { textEnd: number }) {
 }
 
 /** Lines that earn the least space for this posting. Hiding affects this copy only. */
-function MakeRoom({ hidden, base, onToggle }: { hidden: string[]; base: import('../../types').ResumeDoc; onToggle: (id: string) => void }) {
+function MakeRoom({ trims, hidden, base, onToggle }: { trims: Trim[]; hidden: string[]; base: import('../../types').ResumeDoc; onToggle: (id: string) => void }) {
   const text = (id: string) => {
     for (const s of base.sections) for (const e of s.entries) for (const b of e.bullets) if (b.id === id) return b.text;
     return null;
   };
-  const items = TRIMS.filter((t) => text(t.bulletId));
+  const items = trims.filter((t) => text(t.bulletId));
   return (
     <div className="border-t-2 border-ink px-3 py-2.5">
       <p className="mb-1.5 text-slate-600">Lines that earn the least space for this posting. Hiding them affects this copy only; your master keeps them.</p>

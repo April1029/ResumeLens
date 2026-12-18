@@ -1,5 +1,6 @@
 import { createContext, useContext, useReducer, type Dispatch, type ReactNode } from 'react';
-import type { AppStatus, Application, Decision, Fact, LearningItem, Session, Suggestion, Version } from '../types';
+import type { AppStatus, Application, Decision, EvidenceState, Fact, LearningItem, ResumeDoc, Session, Suggestion, Version } from '../types';
+import type { User } from '../lib/api';
 import { ALL_DETAIL_FACTS, BACKEND_VERSION, MASTER_DOC, PARSED_FACTS, PAST_APPLICATIONS } from '../data/demo';
 
 export type View = 'profile' | 'tailor' | 'applications';
@@ -17,6 +18,15 @@ export interface State {
   toast: { id: number; text: string } | null;
   /** One-time hints. true = still showing. Add ?hints=off to the URL to hide them (for A/B usability tests). */
   hints: { howTo: boolean; flag: boolean };
+  /**
+   * 'demo' = the scripted Jordan Lee walkthrough (deterministic, for usability tests).
+   * 'live' = the user's own resume, analyzed by the server.
+   */
+  mode: 'demo' | 'live';
+  /** What the user gave us to parse; only set between Upload and Parsing. */
+  parseInput: { file: File } | { text: string } | null;
+  /** Signed-in account, or null. Saved data syncs only when signed in. */
+  user: User | null;
 }
 
 const hintsOn = typeof window === 'undefined' || new URLSearchParams(window.location.search).get('hints') !== 'off';
@@ -34,13 +44,17 @@ export const initialState: State = {
   session: null,
   toast: null,
   hints: { howTo: hintsOn, flag: hintsOn },
+  mode: 'demo',
+  parseInput: null,
+  user: null,
 };
 
 export type Action =
   | { type: 'reset' }
   | { type: 'returningUser' }
   | { type: 'goStep'; step: OnboardingStep }
-  | { type: 'parsed' }
+  | { type: 'parse'; input: State['parseInput'] }
+  | { type: 'parsed'; live?: { facts: Fact[]; doc: ResumeDoc } }
   | { type: 'updateFact'; fact: Fact }
   | { type: 'addFacts'; facts: Fact[] }
   | { type: 'finishOnboarding' }
@@ -58,15 +72,19 @@ export type Action =
   | { type: 'removeLearning'; id: string }
   | { type: 'toast'; text: string }
   | { type: 'clearToast' }
-  | { type: 'setHint'; key: keyof State['hints']; show: boolean };
+  | { type: 'setHint'; key: keyof State['hints']; show: boolean }
+  | { type: 'updateRequirement'; reqId: string; base: EvidenceState; evidence: string[] }
+  | { type: 'setUser'; user: User | null }
+  | { type: 'loadSaved'; data: Pick<State, 'facts' | 'versions' | 'applications' | 'learning' | 'session'> };
 
 function reducer(state: State, a: Action): State {
   switch (a.type) {
     case 'reset':
-      return initialState;
+      return { ...initialState, user: state.user };
     case 'returningUser':
       return {
         ...initialState,
+        user: state.user,
         stage: 'app',
         view: 'profile',
         facts: [...PARSED_FACTS, ...ALL_DETAIL_FACTS],
@@ -77,8 +95,19 @@ function reducer(state: State, a: Action): State {
       };
     case 'goStep':
       return { ...state, step: a.step };
+    case 'parse':
+      return { ...state, parseInput: a.input, step: 'parsing' };
     case 'parsed':
-      return { ...state, facts: structuredClone(PARSED_FACTS), versions: [masterVersion()], step: 'review' };
+      if (a.live)
+        return {
+          ...state,
+          mode: 'live',
+          parseInput: null,
+          facts: a.live.facts,
+          versions: [{ id: 'v-master', name: 'Master', kind: 'master', isDefault: true, doc: a.live.doc }],
+          step: 'review',
+        };
+      return { ...state, mode: 'demo', parseInput: null, facts: structuredClone(PARSED_FACTS), versions: [masterVersion()], step: 'review' };
     case 'updateFact':
       return { ...state, facts: state.facts.map((f) => (f.id === a.fact.id ? a.fact : f)) };
     case 'addFacts': {
@@ -134,6 +163,18 @@ function reducer(state: State, a: Action): State {
       return { ...state, toast: null };
     case 'setHint':
       return { ...state, hints: { ...state.hints, [a.key]: a.show } };
+    case 'updateRequirement': {
+      if (!state.session?.requirements) return state;
+      const requirements = state.session.requirements.map((r) => (r.id === a.reqId ? { ...r, base: a.base, evidence: a.evidence } : r));
+      return { ...state, session: { ...state.session, requirements } };
+    }
+    case 'setUser':
+      return { ...state, user: a.user };
+    case 'loadSaved': {
+      const hasData = a.data.facts.length > 0 && a.data.versions.length > 0;
+      if (!hasData) return state;
+      return { ...state, ...a.data, mode: 'live', stage: 'app', view: a.data.session ? 'tailor' : 'profile', hints: { ...state.hints, howTo: false } };
+    }
   }
 }
 

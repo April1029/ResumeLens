@@ -5,6 +5,8 @@ import { Tailor } from './screens/tailor/Tailor';
 import { Applications } from './screens/Applications';
 import { Toast } from './components/Toast';
 import { Logo } from './components/ui';
+import { AccountMenu } from './components/AccountMenu';
+import { useAccountSync } from './state/sync';
 
 const TABS: { id: View; label: string }[] = [
   { id: 'profile', label: 'Profile' },
@@ -14,13 +16,20 @@ const TABS: { id: View; label: string }[] = [
 
 function Shell() {
   const { state, dispatch } = useStore();
+  const sync = useAccountSync();
   if (state.stage === 'onboarding')
     return (
       <>
+        {state.step !== 'intro' && (
+          <div className="absolute right-4 top-3 flex items-center gap-3">
+            <AccountMenu {...sync} />
+          </div>
+        )}
         <Onboarding />
         <Toast />
       </>
     );
+  const master = state.versions.find((v) => v.kind === 'master') ?? state.versions[0];
   return (
     <div className="flex h-full flex-col">
       <header className="flex items-center gap-5 border-b-2 border-ink bg-paper px-4 py-2.5">
@@ -39,10 +48,23 @@ function Shell() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-3 text-sm">
-          <span className="hidden rounded-full border-2 border-ink bg-blue px-2.5 py-0.5 text-xs font-bold sm:inline">Jordan Lee</span>
-          <button className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => dispatch({ type: 'reset' })}>
-            Reset demo
-          </button>
+          {master?.doc.name && <span className="hidden rounded-full border-2 border-ink bg-blue px-2.5 py-0.5 text-xs font-bold sm:inline">{master.doc.name}</span>}
+          <AccountMenu {...sync} />
+          {state.mode === 'demo' ? (
+            <button className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => dispatch({ type: 'reset' })}>
+              Reset demo
+            </button>
+          ) : (
+            !state.user && (
+              <button
+                className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong"
+                title="Clears this browser’s copy. Sign in first if you want to keep it."
+                onClick={() => dispatch({ type: 'reset' })}
+              >
+                Start over
+              </button>
+            )
+          )}
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-auto">

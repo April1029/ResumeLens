@@ -1,5 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../state/store';
+import { detailQuestions, extractFact, extractText, parseResume, userMessage, type DetailQuestion } from '../lib/api';
+import { TaskSteps, ErrorBox, type TaskStep } from '../components/TaskSteps';
+import { advance } from '../lib/progress';
 import { DETAIL_QUESTIONS, RESUME_TEXT } from '../data/demo';
 import { PARSE_LOG } from '../data/logs';
 import { LiveLog } from '../components/LiveLog';
@@ -53,7 +56,10 @@ function Welcome() {
   const { dispatch } = useStore();
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState('');
-  const start = () => dispatch({ type: 'goStep', step: 'parsing' });
+  const [dragging, setDragging] = useState(false);
+  const sample = () => dispatch({ type: 'parse', input: null });
+  const takeFile = (file: File | undefined) => file && dispatch({ type: 'parse', input: { file } });
+  const parseText = () => dispatch({ type: 'parse', input: text.trim() === RESUME_TEXT.trim() ? null : { text } });
   return (
     <Card className="p-8">
       <h1 className="text-2xl font-semibold tracking-tight">Start with the resume you already have</h1>
@@ -62,15 +68,27 @@ function Welcome() {
         these facts. It becomes your <strong>Master</strong> resume, which never changes when you tailor.
       </p>
 
-      <label className="mt-6 flex cursor-pointer flex-col items-center justify-center border-2 border-dashed border-ink bg-cream px-6 py-10 text-center hover:bg-accent-soft">
+      <label
+        className={`mt-6 flex cursor-pointer flex-col items-center justify-center border-2 border-dashed border-ink px-6 py-10 text-center hover:bg-accent-soft ${dragging ? 'bg-accent-soft' : 'bg-cream'}`}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragging(false);
+          takeFile(e.dataTransfer.files[0]);
+        }}
+      >
         <span className="flex h-12 w-12 items-center justify-center border-2 border-ink bg-accent-soft font-display text-2xl" aria-hidden>↑</span>
         <span className="mt-3 font-bold">Drop your resume here, or click to choose a file</span>
-        <span className="mt-1 text-xs text-slate-500">PDF or DOCX · in this prototype, any file loads the sample resume</span>
-        <input type="file" accept=".pdf,.docx,.txt" className="sr-only" onChange={start} />
+        <span className="mt-1 text-xs text-slate-500">PDF, DOCX or TXT · up to 5 MB</span>
+        <input type="file" accept=".pdf,.docx,.txt" className="sr-only" onChange={(e) => takeFile(e.target.files?.[0])} />
       </label>
 
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={start}>Use sample resume (Jordan Lee)</Button>
+        <Button variant="primary" onClick={sample}>Use sample resume (Jordan Lee)</Button>
         <Button variant="ghost" onClick={() => setPaste((p) => !p)} aria-expanded={paste}>
           {paste ? 'Hide' : 'Or paste text instead'}
         </Button>
@@ -86,7 +104,7 @@ function Welcome() {
           />
           <div className="mt-2 flex gap-2">
             <Button size="sm" onClick={() => setText(RESUME_TEXT)}>Fill with sample</Button>
-            <Button size="sm" variant="primary" disabled={!text.trim()} onClick={start}>Parse this text</Button>
+            <Button size="sm" variant="primary" disabled={!text.trim()} onClick={parseText}>Parse this text</Button>
           </div>
         </div>
       )}
@@ -106,13 +124,59 @@ function Welcome() {
 }
 
 function Parsing() {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   return (
     <Card className="mx-auto max-w-lg p-8">
       <h1 className="mb-5 text-xl">Building your fact bank</h1>
-      <LiveLog steps={PARSE_LOG} onDone={() => dispatch({ type: 'parsed' })} />
+      {state.parseInput ? <LiveParse input={state.parseInput} /> : <LiveLog steps={PARSE_LOG} onDone={() => dispatch({ type: 'parsed' })} />}
     </Card>
   );
+}
+
+const PARSE_STEPS = ['Reading your file', 'Finding your education, roles, projects and skills', 'Building your fact bank'];
+
+/** Upload or pasted text -> extract-text -> parse-resume, with real progress. */
+function LiveParse({ input }: { input: { file: File } | { text: string } }) {
+  const { dispatch } = useStore();
+  const [steps, setSteps] = useState<TaskStep[]>(advance(PARSE_STEPS, 'file' in input ? 0 : 1));
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    (async () => {
+      try {
+        setError('');
+        let text: string;
+        const done: Record<number, string> = {};
+        if ('file' in input) {
+          setSteps(advance(PARSE_STEPS, 0));
+          const r = await extractText(input.file, { signal: ctl.signal });
+          text = r.text;
+          done[0] = `Read ${r.pages ? `${r.pages} page${r.pages === 1 ? '' : 's'}` : 'your file'}${r.truncated ? ' (long file: only the first part was used)' : ''}`;
+        } else text = input.text;
+        setSteps(advance(PARSE_STEPS, 1, done));
+        const parsed = await parseResume({ resumeText: text }, { signal: ctl.signal });
+        const top = parsed.facts.filter((f) => !f.parentId);
+        done[1] = `Found ${top.length} items across ${new Set(top.map((f) => f.category)).size} sections`;
+        setSteps(advance(PARSE_STEPS, 2, done));
+        setSteps(advance(PARSE_STEPS, 3, { ...done, 2: 'Fact bank ready for you to check' }));
+        setTimeout(() => !ctl.signal.aborted && dispatch({ type: 'parsed', live: { facts: parsed.facts, doc: parsed.doc } }), 500);
+      } catch (e) {
+        if (!ctl.signal.aborted) setError(userMessage(e));
+      }
+    })();
+    return () => ctl.abort();
+  }, [input, attempt, dispatch]);
+
+  if (error)
+    return (
+      <ErrorBox message={error}>
+        <Button size="sm" variant="primary" onClick={() => setAttempt((n) => n + 1)}>Try again</Button>
+        <Button size="sm" onClick={() => dispatch({ type: 'goStep', step: 'welcome' })}>Choose another file</Button>
+      </ErrorBox>
+    );
+  return <TaskSteps steps={steps} />;
 }
 
 const GROUPS: { cat: FactCategory; label: string }[] = [
@@ -248,6 +312,11 @@ function FactEditor({ fact, onChange }: { fact: Fact; onChange: (f: Fact) => voi
 }
 
 function AddDetail() {
+  const { state } = useStore();
+  return state.mode === 'live' ? <LiveAddDetail /> : <DemoAddDetail />;
+}
+
+function DemoAddDetail() {
   const { dispatch } = useStore();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<Record<string, 'saved' | 'skipped'>>({});
@@ -318,6 +387,124 @@ function AddDetail() {
       </div>
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500">{savedCount} new {savedCount === 1 ? 'fact group' : 'fact groups'} added to your bank</p>
+        <div className="flex gap-2">
+          <Button variant="ghost" onClick={() => dispatch({ type: 'finishOnboarding' })}>I’ll add more later</Button>
+          <Button variant="primary" onClick={() => dispatch({ type: 'finishOnboarding' })}>Continue to tailoring</Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type QState = { status: 'open' | 'saving' | 'review' | 'saved' | 'skipped'; answer: string; facts?: Fact[]; error?: string };
+
+/** Live: the server writes questions about the thinnest facts; each answer becomes facts the user confirms. */
+function LiveAddDetail() {
+  const { state, dispatch } = useStore();
+  const [questions, setQuestions] = useState<DetailQuestion[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [qs, setQs] = useState<Record<string, QState>>({});
+  const factsRef = useRef(state.facts);
+  factsRef.current = state.facts;
+
+  useEffect(() => {
+    const ctl = new AbortController();
+    detailQuestions({ facts: factsRef.current, max: 5 }, { signal: ctl.signal })
+      .then((r) => setQuestions(r.questions))
+      .catch((e) => !ctl.signal.aborted && setLoadError(userMessage(e)));
+    return () => ctl.abort();
+  }, []);
+
+  const set = (id: string, patch: Partial<QState>) => setQs((s) => ({ ...s, [id]: { ...(s[id] ?? { status: 'open', answer: '' }), ...patch } }));
+
+  const submit = async (q: DetailQuestion) => {
+    const answer = (qs[q.id]?.answer ?? '').trim();
+    if (!answer) return;
+    set(q.id, { status: 'saving', error: undefined });
+    try {
+      const r = await extractFact({ question: q.question, answer, targetFactId: q.targetFactId, facts: state.facts });
+      if (!r.facts.length) set(q.id, { status: 'open', error: 'That answer didn’t have a concrete detail to save. Try adding what you did, a tool, or a number.' });
+      else set(q.id, { status: 'review', facts: r.facts });
+    } catch (e) {
+      set(q.id, { status: 'open', error: userMessage(e) });
+    }
+  };
+  const confirm = (q: DetailQuestion) => {
+    const facts = qs[q.id]?.facts ?? [];
+    dispatch({ type: 'addFacts', facts });
+    set(q.id, { status: 'saved' });
+  };
+  const savedCount = Object.values(qs).filter((s) => s.status === 'saved').length;
+
+  return (
+    <div>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="max-w-xl">
+          <h1 className="text-2xl font-semibold tracking-tight">A few details your resume doesn’t show</h1>
+          <p className="mt-1 text-slate-600">Optional, about 2 minutes. You answer once; every future application can use these facts.</p>
+        </div>
+        <Button onClick={() => dispatch({ type: 'finishOnboarding' })}>Skip for now →</Button>
+      </div>
+      {loadError && (
+        <ErrorBox message={loadError}>
+          <Button size="sm" variant="primary" onClick={() => dispatch({ type: 'finishOnboarding' })}>Skip this step</Button>
+        </ErrorBox>
+      )}
+      {!questions && !loadError && <TaskSteps steps={[{ label: 'Writing a few questions about your resume', status: 'running' }]} />}
+      <div className="space-y-3">
+        {questions?.map((q) => {
+          const st = qs[q.id] ?? { status: 'open', answer: '' };
+          return (
+            <Card key={q.id} className={`p-4 ${st.status === 'saved' ? 'bg-found-soft' : st.status === 'skipped' ? 'opacity-60' : ''}`}>
+              <div className="flex items-start justify-between gap-3">
+                <label htmlFor={`a-${q.id}`} className="font-medium">{q.question}</label>
+                {st.status === 'saved' && <span className="shrink-0 text-xs font-medium text-emerald-700">✓ Saved</span>}
+                {st.status === 'skipped' && <span className="shrink-0 text-xs font-medium text-slate-500">Skipped</span>}
+              </div>
+              {(st.status === 'open' || st.status === 'saving' || st.status === 'skipped') && (
+                <>
+                  <textarea
+                    id={`a-${q.id}`}
+                    className="mt-2 h-16 w-full rounded-lg border border-ink p-2 text-sm"
+                    value={st.answer}
+                    placeholder="Type a short answer…"
+                    disabled={st.status === 'saving'}
+                    onChange={(e) => set(q.id, { answer: e.target.value, status: 'open' })}
+                  />
+                  {st.error && <p className="mt-1 text-xs font-bold">{st.error}</p>}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button size="sm" variant="primary" disabled={!st.answer.trim() || st.status === 'saving'} onClick={() => submit(q)}>
+                      {st.status === 'saving' ? 'Saving…' : 'Save'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => set(q.id, { status: 'skipped' })}>Skip</Button>
+                  </div>
+                </>
+              )}
+              {st.status === 'review' && st.facts && (
+                <div className="mt-3 rounded-xl border-2 border-ink bg-bank-soft p-3">
+                  <p className="text-xs font-bold">Is this what you meant? It will be saved to your fact bank.</p>
+                  {st.facts.map((f) => (
+                    <div key={f.id} className="mt-2 text-sm">
+                      <p className="font-medium">{f.title}</p>
+                      <ul className="ml-4 list-disc text-xs text-slate-700">
+                        {f.details.map((d) => (
+                          <li key={d}>{d}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                  <div className="mt-3 flex gap-2">
+                    <Button size="sm" variant="primary" onClick={() => confirm(q)}>Yes, save it</Button>
+                    <Button size="sm" variant="ghost" onClick={() => set(q.id, { status: 'open', facts: undefined })}>Change my answer</Button>
+                  </div>
+                </div>
+              )}
+            </Card>
+          );
+        })}
+      </div>
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-500">{savedCount} new {savedCount === 1 ? 'answer' : 'answers'} added to your bank</p>
         <div className="flex gap-2">
           <Button variant="ghost" onClick={() => dispatch({ type: 'finishOnboarding' })}>I’ll add more later</Button>
           <Button variant="primary" onClick={() => dispatch({ type: 'finishOnboarding' })}>Continue to tailoring</Button>
