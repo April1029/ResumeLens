@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Fact, Requirement } from '../../types';
-import { Button, Chip, PRESSABLE } from '../../components/ui';
+import { Button, Chip } from '../../components/ui';
 
 export interface ChatMessage {
   role: 'assistant' | 'user';
@@ -12,14 +12,13 @@ export interface ChatMessage {
 interface Props {
   req: Requirement | undefined;
   messages: ChatMessage[];
-  quickReplies: string[];
   onSend: (text: string) => void;
   onOpenSuggestion: (id: string) => void;
   /** Waiting for the server's reply. */
   busy?: boolean;
 }
 
-export function ChatPanel({ req, messages, quickReplies, onSend, onOpenSuggestion, busy = false }: Props) {
+export function ChatPanel({ req, messages, onSend, onOpenSuggestion, busy = false }: Props) {
   const [text, setText] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -78,15 +77,6 @@ export function ChatPanel({ req, messages, quickReplies, onSend, onOpenSuggestio
         <div ref={endRef} />
       </div>
       <div className="border-t border-ink p-3">
-        {quickReplies.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {quickReplies.map((q) => (
-              <button key={q} className={`rounded-full bg-accent-soft px-3 py-1 text-left text-xs font-bold ${PRESSABLE}`} onClick={() => send(q)}>
-                Demo: “{q}”
-              </button>
-            ))}
-          </div>
-        )}
         <form
           className="flex gap-2"
           onSubmit={(e) => {

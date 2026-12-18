@@ -9,7 +9,7 @@ export interface TaskStep {
 }
 
 /**
- * Progress for real server calls: same look as LiveLog, but each step moves when the work actually does.
+ * Progress for real server calls: each step moves when the work actually does.
  * Waiting steps are hidden so the list only grows.
  */
 export function TaskSteps({ steps }: { steps: TaskStep[] }) {

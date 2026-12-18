@@ -4,11 +4,11 @@ import { useStore, type State } from './store';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
-const snapshot = (s: State): UserData => ({ facts: s.facts, versions: s.versions, applications: s.applications, learning: s.learning, session: s.session });
+const snapshot = (s: State): UserData => ({ facts: s.facts, versions: s.versions, applications: s.applications, learning: [], session: s.session });
 
 /**
  * Accounts: on load, restore the signed-in user's saved work. While signed in, save the user's own (live) work
- * a second after it changes. The scripted demo is never saved.
+ * a second after it changes.
  */
 export function useAccountSync(): { status: SaveStatus; error: string } {
   const { state, dispatch } = useStore();
@@ -37,7 +37,7 @@ export function useAccountSync(): { status: SaveStatus; error: string } {
   // Save after changes.
   const data = snapshot(state);
   const json = JSON.stringify(data);
-  const canSave = !!state.user && state.mode === 'live' && state.facts.length > 0;
+  const canSave = !!state.user && state.facts.length > 0;
   useEffect(() => {
     if (!canSave || json === lastSaved.current) return;
     const ctl = new AbortController();

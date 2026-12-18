@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
-import { CHAT_FACT, CHAT_SUGGESTION, GAPS, REQUIREMENTS, SUGGESTIONS, TRIMS } from '../../data/demo';
 import type { Bullet, Decision, EvidenceState, Fact, Gap, Requirement, Suggestion, Trim } from '../../types';
 import { chat as chatApi, userMessage } from '../../lib/api';
 import { applyDecisions, availableSuggestions, hasPlaceholder, originalMarks, reqState } from '../../lib/resume';
@@ -11,12 +10,8 @@ import { ChatPanel, type ChatMessage } from './ChatPanel';
 import { Summary } from './Summary';
 import { NewTailoring } from '../NewTailoring';
 
-const CHAT_SCRIPT = [
-  'We actually put ClubHub on AWS for our final demo.',
-  'I launched an EC2 instance and ran our Docker Compose setup on it. It was up for about two weeks.',
-];
-
-const DEMO_ANALYSIS = { suggestions: SUGGESTIONS, gaps: GAPS, trims: TRIMS };
+const NO_REQS: Requirement[] = [];
+const NO_ANALYSIS: NonNullable<import('../../types').Session['analysis']> = { suggestions: [], gaps: [], trims: [] };
 
 type Group = 'decide' | 'explore' | 'covered';
 type PaperView = 'marked' | 'clean' | 'original';
@@ -29,7 +24,7 @@ const GROUP_LABEL: Record<Group, string> = { decide: 'Review suggestions', explo
 /** One line under each section header, so the order of work is clear before anything is opened. */
 const GROUP_NOTE: Record<Group, string> = {
   decide: 'Accept, edit or skip each suggested change.',
-  explore: 'Optional. Nothing found yet; add a real experience or plan to learn it.',
+  explore: 'Optional. Nothing found yet; add a real experience if you have one.',
   covered: 'Your resume already shows these. Nothing to do.',
 };
 
@@ -53,10 +48,8 @@ function Workspace() {
   const session = state.session!;
   const base = state.versions.find((v) => v.id === session.baseVersionId) ?? state.versions[0];
   // Requirements as the user confirmed them on the posting check (removed ones are gone, required/nice may be switched).
-  const reqs = session.requirements ?? REQUIREMENTS;
-  // Live sessions carry the server's analysis; the scripted demo uses the fixed Lumen Labs data.
-  const live = !!session.analysis;
-  const analysis = session.analysis ?? DEMO_ANALYSIS;
+  const reqs = session.requirements ?? NO_REQS;
+  const analysis = session.analysis ?? NO_ANALYSIS;
 
   const suggestions = useMemo(
     () =>
@@ -98,7 +91,6 @@ function Workspace() {
   const [postingOpen, setPostingOpen] = useState(false);
   const [chatFor, setChatFor] = useState<string | null>(null);
   const [chat, setChat] = useState<ChatMessage[]>([]);
-  const [chatStep, setChatStep] = useState(0);
   const [chatBusy, setChatBusy] = useState(false);
   /** The fact the chat saved for the open requirement, shown above the suggestion it made possible. */
   const [chatFact, setChatFact] = useState<Fact | null>(null);
@@ -176,12 +168,11 @@ function Workspace() {
     setChatFor(r.id);
     if (chatFor !== r.id) {
       setChat([{ role: 'assistant', text: `Tell me about any real experience with ${r.short}. I’ll save it as a fact in your bank; I won’t edit your resume directly.` }]);
-      setChatStep(0);
       setChatFact(null);
     }
   };
 
-  const sendLiveChat = async (text: string) => {
+  const sendChat = async (text: string) => {
     const req = reqs.find((r) => r.id === chatFor);
     if (!req || chatBusy) return;
     const msgs: ChatMessage[] = [...chat, { role: 'user', text }];
@@ -206,34 +197,6 @@ function Workspace() {
     } finally {
       setChatBusy(false);
     }
-  };
-
-  const sendChat = (text: string) => {
-    if (live) return void sendLiveChat(text);
-    const msgs: ChatMessage[] = [...chat, { role: 'user', text }];
-    if (chatFor !== 'R10') {
-      msgs.push({
-        role: 'assistant',
-        text: 'In this prototype the chat is scripted for the AWS / cloud gap only. In the full version I’d ask follow-up questions here and save your answer as a fact.',
-      });
-    } else if (chatStep === 0) {
-      msgs.push({ role: 'assistant', text: 'Got it. What did you do yourself: launch the server, set up the database, or something else? And how long did it run?' });
-      setChatStep(1);
-    } else if (chatStep === 1) {
-      dispatch({ type: 'addFacts', facts: [CHAT_FACT] });
-      dispatch({ type: 'addSuggestion', suggestion: CHAT_SUGGESTION });
-      setChatFact(CHAT_FACT);
-      msgs.push({
-        role: 'assistant',
-        text: 'Thanks. I saved that as a fact. AWS / cloud is now “In your bank,” and I drafted one suggestion from it.',
-        fact: CHAT_FACT,
-        suggestionId: CHAT_SUGGESTION.id,
-      });
-      setChatStep(2);
-    } else {
-      msgs.push({ role: 'assistant', text: 'Anything else you want me to save? Otherwise, review the new suggestion card.' });
-    }
-    setChat(msgs);
   };
 
   // Keyboard shortcuts for the open card.
@@ -321,7 +284,6 @@ function Workspace() {
               <ChatPanel
                 req={r}
                 messages={chat}
-                quickReplies={!live && r.id === 'R10' && chatStep < 2 ? [CHAT_SCRIPT[chatStep]] : []}
                 onSend={sendChat}
                 busy={chatBusy}
                 onOpenSuggestion={(id) => {
@@ -622,9 +584,7 @@ function EvidenceBody({ r }: { r: Requirement }) {
 }
 
 function GapBody({ r, gap, chatOpen, onChat, chat }: { r: Requirement; gap: Gap | undefined; chatOpen: boolean; onChat: () => void; chat: ReactNode }) {
-  const { state, dispatch } = useStore();
   const [reframeOpen, setReframeOpen] = useState(false);
-  const onList = state.learning.some((l) => l.reqShort === r.short);
 
   return (
     <div className="space-y-2.5">
@@ -637,7 +597,9 @@ function GapBody({ r, gap, chatOpen, onChat, chat }: { r: Requirement; gap: Gap 
           <span>↻ Reframe a related skill</span>
           <span className="text-slate-400">{reframeOpen ? '▾' : '▸'}</span>
         </button>
-        {reframeOpen && gap && <p className="border-t-2 border-ink p-3 text-sm text-slate-700">{gap.reframe.text}</p>}
+        {reframeOpen && (
+          <p className="border-t-2 border-ink p-3 text-sm text-slate-700">{gap?.reframe.text || 'Nothing on your resume is close enough to reframe honestly.'}</p>
+        )}
       </div>
       {chatOpen ? (
         chat
@@ -646,17 +608,6 @@ function GapBody({ r, gap, chatOpen, onChat, chat }: { r: Requirement; gap: Gap 
           ＋ Add a real experience <span className="block text-xs font-normal text-slate-700">Tell us here; it’s saved as a fact first</span>
         </button>
       )}
-      <button
-        className={`w-full rounded-xl bg-accent-soft p-3 text-left text-sm font-bold disabled:cursor-default ${PRESSABLE}`}
-        disabled={onList}
-        onClick={() => {
-          dispatch({ type: 'addLearning', item: { id: `l-${r.id}`, reqShort: r.short, plan: gap?.learn ?? `Learn ${r.short}` } });
-          dispatch({ type: 'toast', text: 'Added to your learning list in Profile. It won’t go on your resume.' });
-        }}
-      >
-        {onList ? '✓ On your learning list' : '◎ Plan to learn it'}
-        {gap && <span className="block text-xs font-normal text-slate-700">{gap.learn}</span>}
-      </button>
     </div>
   );
 }

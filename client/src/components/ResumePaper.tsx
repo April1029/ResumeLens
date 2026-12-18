@@ -23,13 +23,15 @@ interface Props {
   onMeasure?: (height: number) => void;
   /** On the original resume: bullet or entry ids that the edited copy changes, removes or hides, with a short label. */
   marks?: Record<string, string>;
+  /** Tag changed lines "Applied" instead of with the suggestion id (for the summary and comparison). */
+  plainTags?: boolean;
 }
 
 /**
  * "Calm content": the resume renders as a plain document so it looks the way it will when exported.
  * Laying it out at a fixed page width makes the one-page measurement match the export, whatever the screen width.
  */
-export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, onBulletClick, showPageBreak = false, onMeasure, marks }: Props) {
+export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, onBulletClick, showPageBreak = false, onMeasure, marks, plainTags = false }: Props) {
   const outer = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -86,7 +88,7 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
                     <div className="flex items-baseline justify-between gap-4">
                       <span className="font-semibold">
                         {e.title}
-                        {entryChanged && <ChangeTag id={e.changedBy!} />}
+                        {entryChanged && <ChangeTag id={e.changedBy!} plain={plainTags} />}
                         {entryMark && <MarkTag label={entryMark} />}
                       </span>
                       <span className="shrink-0 text-[11px] italic text-[#555]">{e.meta}</span>
@@ -109,7 +111,7 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
                           } ${changed ? 'border-l-[3px] border-found-strong bg-found-soft' : ''} ${mark ? 'border-l-[3px] border-slate-400 bg-slate-100' : ''} ${onBulletClick ? 'cursor-pointer hover:bg-[#f4f1ea]' : ''}`}
                         >
                           {b.text}
-                          {changed && <ChangeTag id={b.changedBy!} />}
+                          {changed && <ChangeTag id={b.changedBy!} plain={plainTags} />}
                           {mark && <MarkTag label={mark} />}
                         </li>
                       );
@@ -131,7 +133,9 @@ export function ResumePaper({ doc, evidenceFacts, targetId, showChanges = true, 
   );
 }
 
-function ChangeTag({ id }: { id: string }) {
+function ChangeTag({ id, plain }: { id: string; plain: boolean }) {
+  if (plain)
+    return <span className="ml-1.5 inline-block rounded-full bg-found-strong px-1.5 align-middle font-sans text-[9px] font-semibold text-white">Applied</span>;
   return (
     <span className="ml-1.5 inline-block rounded-sm bg-found-strong px-1 align-middle font-sans text-[9px] font-semibold uppercase tracking-wide text-white">
       {id} applied

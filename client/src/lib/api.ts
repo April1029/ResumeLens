@@ -1,4 +1,4 @@
-// Typed calls to the ResumeLens server (docs/api-contract.md). Screens use these in place of data/demo.ts.
+// Typed calls to the ResumeLens server (docs/api-contract.md).
 // In development Vite forwards /api to server/ (see vite.config.ts).
 import type { Application, EvidenceState, Fact, Gap, LearningItem, PostingRequirement, Requirement, ResumeDoc, Session, Suggestion, Trim, Version } from '../types';
 

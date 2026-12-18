@@ -50,6 +50,10 @@ export interface Version {
   doc: ResumeDoc;
   isDefault?: boolean;
   note?: string;
+  /** When a tailored copy was saved (ISO date-time). */
+  savedAt?: string;
+  /** How many suggestions were applied to make this copy. */
+  changes?: number;
 }
 
 /** A requirement as read from the posting, before any comparison. The user checks these before analysis. */

@@ -19,6 +19,7 @@ export const StoredDocSchema = z.object({
 
 export const VersionSchema = z.object({
   id, name: short, kind: z.enum(['master', 'role', 'job']), doc: StoredDocSchema, isDefault: z.boolean().optional(), note: long.optional(),
+  savedAt: z.string().datetime().optional(), changes: z.number().int().min(0).max(500).optional(),
 }) satisfies z.ZodType<Version>;
 
 export const ApplicationSchema = z.object({

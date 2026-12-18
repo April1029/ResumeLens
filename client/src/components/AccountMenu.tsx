@@ -46,8 +46,8 @@ function SignInForm({ onDone }: { onDone: () => void }) {
         dispatch({ type: 'toast', text: 'Signed in. Your saved work is back.' });
       } else {
         // New or empty account: keep what's on screen, and save it now if it's the user's own work.
-        if (state.mode === 'live' && state.facts.length) await replaceData({ facts: state.facts, versions: state.versions, applications: state.applications, learning: state.learning, session: state.session });
-        dispatch({ type: 'toast', text: state.mode === 'live' ? 'Signed in. Your work will be saved.' : 'Signed in. Upload your own resume to start saving.' });
+        if (state.facts.length) await replaceData({ facts: state.facts, versions: state.versions, applications: state.applications, learning: [], session: state.session });
+        dispatch({ type: 'toast', text: state.facts.length ? 'Signed in. Your work will be saved.' : 'Signed in. Upload your resume to start.' });
       }
       onDone();
     } catch (e) {
@@ -65,7 +65,7 @@ function SignInForm({ onDone }: { onDone: () => void }) {
         void submit();
       }}
     >
-      <p className="text-sm text-slate-600">Save your fact bank, versions and applications so they’re here next time. The sample (Jordan Lee) demo is never saved.</p>
+      <p className="text-sm text-slate-600">Save your facts and resumes so they’re here next time.</p>
       <label className="block text-sm font-medium">
         Email
         <input type="email" autoComplete="email" required className="mt-1 w-full rounded-lg border border-ink px-3 py-2 text-sm font-normal" value={email} onChange={(e) => setEmail(e.target.value)} />
