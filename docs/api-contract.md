@@ -1,6 +1,6 @@
 # ResumeLens API contract (draft v0.2)
 
-Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint), and the HTTP routes in [`server/`](../server/README.md); storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
+Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint), and the HTTP routes in [`server/`](../server/README.md); storage and the client wiring are not built yet. The fictional test scenario lives in `shared/fixtures/demo.ts`.
 
 All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`shared/types.ts`](../shared/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
 
@@ -375,7 +375,7 @@ Every item is validated against its type; a saved tailored version comes back ex
 
 ## Test fixtures
 
-The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen Labs posting) is the golden test for endpoint 2. After the real server runs on it, these must hold:
+The scripted scenario in `shared/fixtures/demo.ts` (Jordan Lee resume and Lumen Labs posting) is the golden test for endpoint 2. After the real server runs on it, these must hold:
 
 | Check | Expected |
 |---|---|

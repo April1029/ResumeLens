@@ -1,5 +1,5 @@
 // Live check for parseResume: Jordan's resume text vs the scripted PARSED_FACTS / MASTER_DOC.
-import { MASTER_DOC, PARSED_FACTS, RESUME_TEXT } from '../../client/src/data/demo';
+import { MASTER_DOC, PARSED_FACTS, RESUME_TEXT } from '../../shared/fixtures/demo';
 import { parseResume } from '../src/tasks';
 
 let failed = 0;

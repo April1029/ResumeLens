@@ -10,5 +10,5 @@
     "noUnusedParameters": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "test", "../shared/types.ts", "../client/src/data/demo.ts"]
+  "include": ["src", "scripts", "test", "../shared/types.ts", "../shared/fixtures/demo.ts"]
 }

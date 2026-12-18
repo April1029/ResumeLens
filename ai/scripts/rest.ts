@@ -1,6 +1,6 @@
 // Live check for checkClaimsAI, detailQuestions and extractFact (contract endpoints 4, 5, 5b).
 import type { Fact } from '../../shared/types';
-import { ALL_DETAIL_FACTS, DETAIL_QUESTIONS, PARSED_FACTS } from '../../client/src/data/demo';
+import { ALL_DETAIL_FACTS, DETAIL_QUESTIONS, PARSED_FACTS } from '../../shared/fixtures/demo';
 import { checkClaimsAI, detailQuestions, extractFact } from '../src/tasks';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];

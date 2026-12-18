@@ -2,7 +2,7 @@
 //   npm run golden        offline: runs the scripted demo suggestions through the server rules
 //   npm run golden:live   calls the real model (needs a key in .env) and checks the contract expectations
 import type { Fact } from '../../shared/types';
-import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, POSTING, REQUIREMENTS, SUGGESTIONS } from '../../client/src/data/demo';
+import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, POSTING, REQUIREMENTS, SUGGESTIONS } from '../../shared/fixtures/demo';
 import { analyzePosting } from '../src/tasks';
 import { sanitizeSuggestion } from '../src/validate';
 

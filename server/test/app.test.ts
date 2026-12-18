@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 import { InputError, ModelError } from '../../ai/src/index';
-import { MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../client/src/data/demo';
+import { MASTER_DOC, PARSED_FACTS, REQUIREMENTS, SUGGESTIONS } from '../../shared/fixtures/demo';
 import { createApp, type Ai } from '../src/app';
 
 console.log = () => {}; // keep request logs out of test output
