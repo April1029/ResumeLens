@@ -51,6 +51,24 @@ export function applyDecisions(base: ResumeDoc, suggestions: Suggestion[], decis
         const op = s.op;
         const entry = section.entries.find((e) => e.id === op.entryId);
         if (entry) entry.bullets.push({ id: `${s.id}-add`, text, factId: s.sources[0], changedBy: s.id });
+      } else if (s.op.kind === 'entry') {
+        if (section.id !== s.op.sectionId) continue;
+        const bullet = { id: `${s.id}-b`, text, factId: s.sources[0], changedBy: s.id };
+        // Several bullet points for the same new entry go under one heading.
+        const op = s.op;
+        const same = section.entries.find((e) => e.id.endsWith('-entry') && e.title === op.entryTitle);
+        if (same) {
+          same.bullets.push(bullet);
+          continue;
+        }
+        section.entries.unshift({
+          id: `${s.id}-entry`,
+          factId: s.sources[0],
+          title: s.op.entryTitle,
+          meta: s.op.entryMeta || undefined,
+          changedBy: s.id,
+          bullets: [bullet],
+        });
       } else {
         const op = s.op;
         const idx = section.entries.findIndex((e) => e.id === op.removeEntryId);

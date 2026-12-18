@@ -55,6 +55,7 @@ export const SessionSchema = z.object({
   phase: z.enum(['review', 'summary']),
   /** Optional: the analyze-posting result, so a reload doesn't have to analyze again. */
   analysis: z.object({ suggestions: z.array(SuggestionSchema).max(14), gaps: z.array(GapSchema), trims: z.array(TrimSchema) }).optional(),
+  gapAnswers: z.record(z.string(), z.object({ answer: z.string().max(4000), factId: id })).optional(),
 }) satisfies z.ZodType<Session>;
 
 /** Item kinds a user can save, and the schema each must pass. */

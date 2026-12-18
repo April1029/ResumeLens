@@ -1,5 +1,5 @@
 import { createContext, useContext, useReducer, type Dispatch, type ReactNode } from 'react';
-import type { Application, Decision, EvidenceState, Fact, ResumeDoc, Session, Suggestion, Version } from '../types';
+import type { Application, Decision, EvidenceState, Fact, FactCategory, ResumeDoc, Session, Suggestion, Version } from '../types';
 import type { User } from '../lib/api';
 
 /** 'facts' = the Edit facts screen, shown under the Profile tab. */
@@ -26,6 +26,10 @@ export interface State {
   justSaved: string | null;
   /** Setup just finished and the first tailoring hasn't started: the job posting step shows the setup stepper. */
   firstRun: boolean;
+  /** Check facts: groups marked "Looks right", kept when the user goes back and forth during setup. */
+  confirmedGroups: FactCategory[];
+  /** Job posting text typed but not sent yet, kept when the user goes back during setup. */
+  postingDraft: string;
 }
 
 const hintsOn = typeof window === 'undefined' || new URLSearchParams(window.location.search).get('hints') !== 'off';
@@ -44,6 +48,8 @@ export const initialState: State = {
   user: null,
   justSaved: null,
   firstRun: false,
+  confirmedGroups: [],
+  postingDraft: '',
 };
 
 export type Action =
@@ -55,6 +61,11 @@ export type Action =
   | { type: 'addFacts'; facts: Fact[] }
   | { type: 'setFacts'; facts: Fact[] }
   | { type: 'finishOnboarding' }
+  /** First run: from the Job posting step back to Check facts. */
+  | { type: 'backToFacts' }
+  | { type: 'backToUpload' }
+  | { type: 'confirmGroup'; cat: FactCategory }
+  | { type: 'setPostingDraft'; text: string }
   | { type: 'go'; view: View }
   | { type: 'startSession'; session: Omit<Session, 'decisions' | 'extraSuggestions' | 'hidden' | 'phase'> }
   | { type: 'decide'; id: string; decision: Decision }
@@ -68,6 +79,8 @@ export type Action =
   | { type: 'clearToast' }
   | { type: 'setHint'; key: keyof State['hints']; show: boolean }
   | { type: 'updateRequirement'; reqId: string; base: EvidenceState; evidence: string[] }
+  /** Explore gaps: save the answer's fact and bullet points. A new answer replaces the old fact and its bullet points. */
+  | { type: 'gapAnswered'; reqId: string; answer: string; fact: Fact; suggestions: Suggestion[]; base: EvidenceState; evidence: string[] }
   | { type: 'setUser'; user: User | null }
   | { type: 'loadSaved'; data: Pick<State, 'facts' | 'versions' | 'applications' | 'session'> };
 
@@ -84,6 +97,7 @@ function reducer(state: State, a: Action): State {
         ...state,
         parseInput: null,
         facts: a.facts,
+        confirmedGroups: [],
         versions: [{ id: 'v-master', name: 'Master', kind: 'master', isDefault: true, doc: a.doc, note: 'Your uploaded resume' }],
         step: 'review',
       };
@@ -97,10 +111,18 @@ function reducer(state: State, a: Action): State {
       return { ...state, facts: a.facts };
     case 'finishOnboarding':
       return { ...state, stage: 'app', view: 'tailor', firstRun: true };
+    case 'backToFacts':
+      return { ...state, stage: 'onboarding', step: 'review' };
+    case 'backToUpload':
+      return { ...state, stage: 'onboarding', step: 'welcome' };
+    case 'confirmGroup':
+      return state.confirmedGroups.includes(a.cat) ? state : { ...state, confirmedGroups: [...state.confirmedGroups, a.cat] };
+    case 'setPostingDraft':
+      return { ...state, postingDraft: a.text };
     case 'go':
       return { ...state, view: a.view, justSaved: null };
     case 'startSession':
-      return { ...state, view: 'tailor', firstRun: false, session: { ...a.session, decisions: {}, extraSuggestions: [], hidden: [], phase: 'review' } };
+      return { ...state, view: 'tailor', firstRun: false, postingDraft: '', session: { ...a.session, decisions: {}, extraSuggestions: [], hidden: [], phase: 'review' } };
     case 'decide':
       if (!state.session) return state;
       return { ...state, session: { ...state.session, decisions: { ...state.session.decisions, [a.id]: a.decision } } };
@@ -131,6 +153,29 @@ function reducer(state: State, a: Action): State {
       return { ...state, toast: null };
     case 'setHint':
       return { ...state, hints: { ...state.hints, [a.key]: a.show } };
+    case 'gapAnswered': {
+      if (!state.session) return state;
+      const s = state.session;
+      const oldFact = s.gapAnswers?.[a.reqId]?.factId;
+      const dropped = new Set(oldFact ? s.extraSuggestions.filter((x) => x.sources.includes(oldFact)).map((x) => x.id) : []);
+      const decisions = Object.fromEntries(Object.entries(s.decisions).filter(([id]) => !dropped.has(id)));
+      // Accepting one of the new bullet points puts the requirement on the resume.
+      const resolved = a.suggestions.map((x) => x.id);
+      const requirements = s.requirements?.map((r) =>
+        r.id === a.reqId ? { ...r, base: a.base, evidence: a.evidence, resolvedBy: [...r.resolvedBy.filter((id) => !dropped.has(id)), ...resolved] } : r,
+      );
+      return {
+        ...state,
+        facts: [...state.facts.filter((f) => f.id !== oldFact && f.id !== a.fact.id), a.fact],
+        session: {
+          ...s,
+          requirements,
+          decisions,
+          extraSuggestions: [...s.extraSuggestions.filter((x) => !dropped.has(x.id)), ...a.suggestions],
+          gapAnswers: { ...s.gapAnswers, [a.reqId]: { answer: a.answer, factId: a.fact.id } },
+        },
+      };
+    }
     case 'updateRequirement': {
       if (!state.session?.requirements) return state;
       const requirements = state.session.requirements.map((r) => (r.id === a.reqId ? { ...r, base: a.base, evidence: a.evidence } : r));

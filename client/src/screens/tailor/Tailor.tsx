@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useStore } from '../../state/store';
-import type { Bullet, Decision, EvidenceState, Fact, Gap, Requirement, Suggestion, Trim } from '../../types';
-import { chat as chatApi, userMessage } from '../../lib/api';
+import type { Bullet, Decision, EvidenceState, Requirement, ResumeDoc, Suggestion, Trim } from '../../types';
+import { gapBullets, userMessage } from '../../lib/api';
 import { applyDecisions, availableSuggestions, hasPlaceholder, originalMarks, reqState } from '../../lib/resume';
 import { LINE_H, PAGE_LIMIT, ResumePaper } from '../../components/ResumePaper';
-import { Button, Chip, EVIDENCE, EvidenceSwatch, Modal, PRESSABLE } from '../../components/ui';
+import { Button, Chip, EVIDENCE, EvidenceSwatch, Modal } from '../../components/ui';
 import { SuggestionCard } from './SuggestionCard';
-import { ChatPanel, type ChatMessage } from './ChatPanel';
 import { Summary } from './Summary';
 import { NewTailoring } from '../NewTailoring';
 
@@ -24,14 +23,26 @@ const GROUP_LABEL: Record<Group, string> = { decide: 'Review suggestions', explo
 /** One line under each section header, so the order of work is clear before anything is opened. */
 const GROUP_NOTE: Record<Group, string> = {
   decide: 'Accept, edit or skip each suggested change.',
-  explore: 'Optional. Nothing found yet; add a real experience if you have one.',
+  explore: 'Optional. Tell us about real experience and we’ll write the bullet points.',
   covered: 'Your resume already shows these. Nothing to do.',
 };
 
 function targetOf(s: Suggestion, applied: boolean): string {
   if (s.op.kind === 'replace') return s.op.bulletId;
   if (s.op.kind === 'add') return applied ? `${s.id}-add` : s.op.entryId;
+  if (s.op.kind === 'entry') return applied ? `${s.id}-b` : '';
   return applied ? `${s.id}-entry` : s.op.removeEntryId;
+}
+
+/** Where a gap bullet point goes, e.g. "Projects · ClubHub" or, for a new entry, "Projects · Warehouse Management System". */
+function addsTo(s: Suggestion, doc: ResumeDoc): string {
+  const op = s.op;
+  for (const sec of doc.sections) {
+    if (op.kind === 'entry' && sec.id === op.sectionId) return `${sec.title} · ${op.entryTitle} (new)`;
+    const e = op.kind === 'add' ? sec.entries.find((x) => x.id === op.entryId) : undefined;
+    if (e) return e.title ? `${sec.title} · ${e.title}` : sec.title;
+  }
+  return op.kind === 'entry' ? op.entryTitle : 'your resume';
 }
 
 /** A suggestion lives under its first requirement; any others are shown as "also covers". */
@@ -67,7 +78,10 @@ function Workspace() {
   const isPending = (s: Suggestion) => !decisions[s.id] || decisions[s.id].status === 'pending';
   const isApplied = (s: Suggestion) => !isPending(s) && decisions[s.id].status !== 'skipped';
   const rowSugs = (rid: string) => suggestions.filter((s) => primaryOf(s) === rid);
-  const groupOf = (r: Requirement): Group => (rowSugs(r.id).some(isPending) ? 'decide' : states[r.id] === 'none' ? 'explore' : 'covered');
+  const gapAnswers = session.gapAnswers ?? {};
+  // A gap the user answered stays under Explore gaps with its bullet points, rather than jumping to another section.
+  const groupOf = (r: Requirement): Group =>
+    gapAnswers[r.id] ? 'explore' : rowSugs(r.id).some(isPending) ? 'decide' : states[r.id] === 'none' ? 'explore' : 'covered';
   const requiredFirst = (a: Requirement, b: Requirement) => (a.type === b.type ? 0 : a.type === 'required' ? -1 : 1);
   // Within "Review suggestions": required first, then weakest evidence first (the rows a suggestion helps most).
   const RANK: Record<EvidenceState, number> = { clearer: 0, bank: 1, none: 2, on: 3 };
@@ -89,11 +103,6 @@ function Workspace() {
   const [pageHeight, setPageHeight] = useState(0);
   const [roomOpen, setRoomOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
-  const [chatFor, setChatFor] = useState<string | null>(null);
-  const [chat, setChat] = useState<ChatMessage[]>([]);
-  const [chatBusy, setChatBusy] = useState(false);
-  /** The fact the chat saved for the open requirement, shown above the suggestion it made possible. */
-  const [chatFact, setChatFact] = useState<Fact | null>(null);
   const keys = useRef<{ accept: () => void; edit: () => void; skip: () => void } | null>(null);
   const registerKeys = useCallback((h: typeof keys.current) => (keys.current = h), []);
 
@@ -147,6 +156,8 @@ function Workspace() {
   const decide = (s: Suggestion, d: Decision) => {
     dispatch({ type: 'decide', id: s.id, decision: d });
     if (s.flag && state.hints.flag) dispatch({ type: 'setHint', key: 'flag', show: false });
+    // A gap's bullet points are all shown at once with the answer above them: stay on that row.
+    if (gapAnswers[primaryOf(s)]) return;
     // Stay in this row if it has more to decide; otherwise open the next row that needs a decision.
     const sameRow = rowSugs(primaryOf(s)).find((x) => x.id !== s.id && isPending(x));
     const next = sameRow ?? ordered.find((x) => x.id !== s.id && isPending(x));
@@ -164,38 +175,23 @@ function Workspace() {
     focusSuggestion(ordered[(i + dir + ordered.length) % ordered.length]);
   };
 
-  const openChatFor = (r: Requirement) => {
-    setChatFor(r.id);
-    if (chatFor !== r.id) {
-      setChat([{ role: 'assistant', text: `Tell me about any real experience with ${r.short}. I’ll save it as a fact in your bank; I won’t edit your resume directly.` }]);
-      setChatFact(null);
-    }
-  };
-
-  const sendChat = async (text: string) => {
-    const req = reqs.find((r) => r.id === chatFor);
-    if (!req || chatBusy) return;
-    const msgs: ChatMessage[] = [...chat, { role: 'user', text }];
-    setChat(msgs);
-    setChatBusy(true);
+  /** Explore gaps: send the answer; returns a message to show when nothing could be written from it. */
+  const answerGap = async (r: Requirement, answer: string): Promise<string | null> => {
     try {
-      const r = await chatApi({
-        requirement: req,
-        message: text,
-        history: chat.map((m) => ({ role: m.role, text: m.text })).slice(-20),
-        facts: state.facts,
+      const out = await gapBullets({
+        requirement: r,
+        answer,
+        // The fact being replaced must not be offered back to the model as existing work.
+        facts: state.facts.filter((f) => f.id !== gapAnswers[r.id]?.factId),
         doc: base.doc,
         existingSuggestionIds: [...analysis.suggestions, ...session.extraSuggestions].map((x) => x.id),
       });
-      if (r.newFact) dispatch({ type: 'addFacts', facts: [r.newFact] });
-      if (r.suggestion) dispatch({ type: 'addSuggestion', suggestion: r.suggestion });
-      if (r.requirementUpdate) dispatch({ type: 'updateRequirement', ...r.requirementUpdate });
-      if (r.newFact) setChatFact(r.newFact);
-      setChat([...msgs, { role: 'assistant', text: r.reply, fact: r.newFact ?? undefined, suggestionId: r.suggestion?.id }]);
+      if (!out.fact || !out.suggestions.length || !out.requirementUpdate) return out.needMore || 'Could you say a bit more: what did you build or use, and what was your part?';
+      dispatch({ type: 'gapAnswered', reqId: r.id, answer, fact: out.fact, suggestions: out.suggestions, base: out.requirementUpdate.base, evidence: out.requirementUpdate.evidence });
+      setActiveSid(out.suggestions[0].id);
+      return null;
     } catch (e) {
-      setChat([...msgs, { role: 'assistant', text: `Sorry, that didn’t go through. ${userMessage(e)}` }]);
-    } finally {
-      setChatBusy(false);
+      return `That didn’t go through. ${userMessage(e)}`;
     }
   };
 
@@ -241,19 +237,37 @@ function Workspace() {
 
   const renderBody = (r: Requirement) => {
     const list = rowSugs(r.id);
+    const answered = gapAnswers[r.id];
+    if (answered || (states[r.id] === 'none' && !list.length)) {
+      const cards = answered ? list.filter((s) => s.sources.includes(answered.factId)) : [];
+      return (
+        <GapPanel
+          key={r.id}
+          r={r}
+          answer={answered?.answer}
+          count={cards.length}
+          pending={cards.filter(isPending).length}
+          onSubmit={(text) => answerGap(r, text)}
+          onSkip={() => setOpenReq(null)}
+        >
+          {cards.length > 0 && (
+            <GapBulletsCard
+              cards={cards}
+              answer={answered?.answer ?? ''}
+              decisions={decisions}
+              addsTo={addsTo(cards[0], base.doc)}
+              onDecide={(ds) => {
+                for (const [id, d] of ds) dispatch({ type: 'decide', id, decision: d });
+              }}
+            />
+          )}
+        </GapPanel>
+      );
+    }
     if (list.length && active) {
       const i = list.indexOf(active);
-      const fromChat = chatFor === r.id && chatFact && active.sources.includes(chatFact.id) ? chatFact : null;
       return (
         <>
-        {fromChat && (
-          <div className="flex items-start gap-2 rounded-xl border-2 border-ink bg-bank-soft p-2.5 text-xs" role="status">
-            <Chip className="bg-bank">{fromChat.id}</Chip>
-            <span>
-              <strong>Saved to your fact bank from chat:</strong> {fromChat.title}. Here’s the suggestion it made possible.
-            </span>
-          </div>
-        )}
         <SuggestionCard
           s={active}
           decision={decisions[active.id]}
@@ -261,7 +275,6 @@ function Workspace() {
           onPrev={() => setActiveSid(list[(i - 1 + list.length) % list.length].id)}
           onNext={() => setActiveSid(list[(i + 1) % list.length].id)}
           primaryReqId={r.id}
-          facts={state.facts}
           reqs={reqs}
           onDecide={(d) => decide(active, d)}
           onUndo={() => dispatch({ type: 'decide', id: active.id, decision: { status: 'pending' } })}
@@ -271,31 +284,7 @@ function Workspace() {
         </>
       );
     }
-    if (states[r.id] !== 'none') return <EvidenceBody r={r} />;
-    return (
-      <GapBody
-        r={r}
-        gap={analysis.gaps.find((g) => g.reqId === r.id)}
-        chatOpen={chatFor === r.id}
-        onChat={() => openChatFor(r)}
-        chat={
-          chatFor === r.id ? (
-            <div className="h-[380px] overflow-hidden rounded-xl border-2 border-ink bg-paper">
-              <ChatPanel
-                req={r}
-                messages={chat}
-                onSend={sendChat}
-                busy={chatBusy}
-                onOpenSuggestion={(id) => {
-                  const s = suggestions.find((x) => x.id === id);
-                  if (s) focusSuggestion(s);
-                }}
-              />
-            </div>
-          ) : null
-        }
-      />
-    );
+    return <EvidenceBody r={r} />;
   };
 
   const renderRow = (r: Requirement, g: Group) => {
@@ -468,35 +457,19 @@ function Workspace() {
                   </Button>
                 )}
               </div>
-              <p className="mt-1 text-sm text-slate-700">
-                <strong>
-                  {reqWithEvidence === required.length ? `All ${required.length}` : `${reqWithEvidence} of ${required.length}`} required items have evidence.
-                </strong>{' '}
-                {pendingCount > 0 ? `${pendingCount} to review` : 'All reviewed'}
-                {groups.explore.length > 0 ? ` · ${groups.explore.length} to explore` : ''}
+              <p className="mt-2 text-lg text-slate-700">
+                <strong className="text-ink">{evidenceLine(reqWithEvidence, required.length)}</strong>{' '}
+                {suggestions.length === 0 ? 'No edits to suggest.' : pendingCount > 0 ? `${pendingCount} suggested edit${pendingCount === 1 ? ' is' : 's are'} waiting.` : 'All suggestions reviewed.'}
               </p>
-              {/* At a glance: how the posting's requirements stand against your evidence. */}
-              <ul className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4" aria-label="Requirements by evidence">
-                {(['on', 'clearer', 'bank', 'none'] as EvidenceState[]).map((st) => {
-                  const n = reqs.filter((r) => states[r.id] === st).length;
-                  return (
-                    <li key={st} className={`rounded-xl border-2 border-ink bg-paper px-3.5 py-3 ${n === 0 ? 'opacity-50' : ''}`}>
-                      <span className="flex items-center gap-2.5">
-                        <span aria-hidden className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 border-ink text-base ${EVIDENCE[st].fill}`}>
-                          {EVIDENCE[st].icon}
-                        </span>
-                        <span className="font-display text-3xl leading-none">{n}</span>
-                      </span>
-                      <span className="mt-2 block whitespace-nowrap text-sm font-bold text-slate-700">{EVIDENCE[st].label}</span>
-                    </li>
-                  );
-                })}
-              </ul>
             </div>
 
             {pendingCount === 0 && (
               <div className="rounded-xl border-2 border-ink bg-found-soft p-3 text-center text-sm font-bold">
-                All suggestions reviewed.{' '}
+                {suggestions.length === 0
+                  ? groups.explore.length > 0
+                    ? 'No edits to suggest: what’s covered is already on your resume, and the gaps need real experience first (see Explore gaps). '
+                    : 'No edits to suggest: your resume already shows what this posting asks for. '
+                  : 'Ready to save your copy. '}
                 <button className="underline decoration-2 underline-offset-2" onClick={() => dispatch({ type: 'setPhase', phase: 'summary' })}>
                   See summary →
                 </button>
@@ -583,32 +556,200 @@ function EvidenceBody({ r }: { r: Requirement }) {
   );
 }
 
-function GapBody({ r, gap, chatOpen, onChat, chat }: { r: Requirement; gap: Gap | undefined; chatOpen: boolean; onChat: () => void; chat: ReactNode }) {
-  const [reframeOpen, setReframeOpen] = useState(false);
+/** "You have evidence for all 6 required items." / "You meet both required items." / "You have evidence for 4 of 6 required items." */
+function evidenceLine(have: number, total: number): string {
+  if (total === 0) return 'This posting lists no required items.';
+  if (have < total) return `You have evidence for ${have} of ${total} required items.`;
+  if (total === 1) return 'You meet the one required item.';
+  if (total === 2) return 'You meet both required items.';
+  return `You have evidence for all ${total} required items.`;
+}
 
+/**
+ * Explore gaps: one question per requirement. The answer is saved as a fact and turned into bullet points
+ * (the children), shown below as compact cards. "Change answer" reopens the form; a new answer replaces the old one.
+ */
+function GapPanel({ r, answer, count, pending, onSubmit, onSkip, children }: { r: Requirement; answer?: string; count: number; pending: number; onSubmit: (text: string) => Promise<string | null>; onSkip: () => void; children: ReactNode }) {
+  const [editing, setEditing] = useState(!answer);
+  const [text, setText] = useState(answer ?? '');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+
+  const submit = async () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    setBusy(true);
+    setNote('');
+    const problem = await onSubmit(t);
+    setBusy(false);
+    if (problem) setNote(problem);
+    else setEditing(false);
+  };
+
+  if (!editing && answer)
+    return (
+      <div className="space-y-3">
+        <p className="rounded-xl border-2 border-ink bg-bank-soft px-3 py-2.5 text-sm" role="status">
+          <strong>Saved to your facts.</strong> “{answer}”{' '}
+          <button className="font-bold underline decoration-2 underline-offset-2" onClick={() => { setText(answer); setEditing(true); }}>
+            Change answer
+          </button>
+        </p>
+        <p className="text-sm font-bold">
+          {pending > 0 ? `${count} bullet point${count === 1 ? '' : 's'} to review` : `${count} bullet point${count === 1 ? '' : 's'}, reviewed`}
+        </p>
+        <div className="space-y-3">{children}</div>
+      </div>
+    );
+
+  const id = `gap-${r.id}`;
   return (
-    <div className="space-y-2.5">
-      <p className="rounded-xl border-2 border-dashed border-slate-400 bg-paper p-3 text-sm leading-relaxed">
-        We didn’t find this in your resume or fact bank. That’s common{r.type === 'nice' ? ' for a nice-to-have' : ''}, and it doesn’t mean you shouldn’t apply. Here’s what
-        you can do:
-      </p>
-      <div className={`overflow-hidden rounded-xl bg-paper ${PRESSABLE}`}>
-        <button className="flex w-full items-center justify-between p-3 text-left text-sm font-bold" onClick={() => setReframeOpen((o) => !o)} aria-expanded={reframeOpen}>
-          <span>↻ Reframe a related skill</span>
-          <span className="text-slate-400">{reframeOpen ? '▾' : '▸'}</span>
-        </button>
-        {reframeOpen && (
-          <p className="border-t-2 border-ink p-3 text-sm text-slate-700">{gap?.reframe.text || 'Nothing on your resume is close enough to reframe honestly.'}</p>
+    <div className="space-y-3">
+      <p className="text-sm leading-relaxed">Not on your resume yet. Share a little about any related experience, and we’ll write resume bullet points for you to review.</p>
+      <div>
+        <label htmlFor={id} className="text-sm font-bold">What have you done with {r.short}?</label>
+        <textarea
+          id={id}
+          className="mt-1.5 h-24 w-full p-2.5 text-sm"
+          placeholder="A project, course, internship or hackathon. What did you build or use, and what was your part?"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          disabled={busy}
+        />
+      </div>
+      {note && <p className="rounded-lg border-2 border-dashed border-ink bg-paper px-3 py-2 text-sm" role="alert">{note}</p>}
+      <p className="text-xs text-slate-600">Only include things you’ve actually done. We never add skills you don’t have.</p>
+      <div className="flex flex-wrap items-center gap-4">
+        <Button variant="primary" onClick={() => void submit()} disabled={!text.trim() || busy}>
+          {busy ? 'Writing…' : 'Write bullet points'}
+        </Button>
+        {answer ? (
+          <button className="text-sm font-bold underline decoration-2 underline-offset-2" onClick={() => { setEditing(false); setNote(''); }} disabled={busy}>
+            Cancel
+          </button>
+        ) : (
+          <button className="text-sm font-bold underline decoration-2 underline-offset-2" onClick={onSkip} disabled={busy}>
+            Skip this one
+          </button>
         )}
       </div>
-      {chatOpen ? (
-        chat
-      ) : (
-        <button className={`w-full rounded-xl bg-blue p-3 text-left text-sm font-bold ${PRESSABLE}`} onClick={onChat}>
-          ＋ Add a real experience <span className="block text-xs font-normal text-slate-700">Tell us here; it’s saved as a fact first</span>
-        </button>
-      )}
     </div>
+  );
+}
+
+/**
+ * The bullet points written from one gap answer, reviewed together: one Accept / Edit / Skip for the set.
+ * Edit opens every line at once; an emptied line is left out. Saved as written, with no extra checks.
+ */
+function GapBulletsCard({ cards, answer, decisions, addsTo: where, onDecide }: { cards: Suggestion[]; answer: string; decisions: Record<string, Decision>; addsTo: string; onDecide: (ds: [string, Decision][]) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [drafts, setDrafts] = useState<string[]>([]);
+  const all = (d: Decision) => cards.map((c) => [c.id, d] as [string, Decision]);
+  const status = cards.map((c) => decisions[c.id]?.status ?? 'pending');
+  const decided = status.every((x) => x !== 'pending');
+  const skippedAll = status.every((x) => x === 'skipped');
+  const placeholder = cards.some((c) => hasPlaceholder(c.suggested));
+  const shown = (c: Suggestion) => decisions[c.id]?.text ?? c.suggested;
+  const n = cards.length;
+  const estimated = !decided && cards.some((c) => estimatedNumbers(shown(c), answer).length > 0);
+
+  const startEdit = () => {
+    setDrafts(cards.map(shown));
+    setEditing(true);
+  };
+  const saveEdit = () => {
+    onDecide(
+      cards.map((c, i) => {
+        const t = (drafts[i] ?? '').trim();
+        if (!t) return [c.id, { status: 'skipped' }];
+        return [c.id, t === c.suggested ? { status: 'accepted' } : { status: 'edited', text: t }];
+      }),
+    );
+    setEditing(false);
+  };
+
+  return (
+    <div className={`overflow-hidden rounded-xl border-2 border-ink bg-paper ${decided ? '' : 'shadow-brut-sm'}`}>
+      {decided && (
+        <div className={`flex items-center justify-between border-b-2 border-ink px-3 py-1.5 text-xs font-bold ${skippedAll ? 'bg-slate-100' : 'bg-found'}`}>
+          <span>{skippedAll ? '⤼ Skipped' : `✓ Added ${status.filter((x) => x !== 'skipped').length} of ${n} to your copy`}</span>
+          <Button size="sm" onClick={() => onDecide(all({ status: 'pending' }))}>Undo</Button>
+        </div>
+      )}
+      <div className="space-y-3 p-3">
+        <p className="text-xs text-slate-600">
+          Adds to <strong className="text-ink">{where}</strong>
+        </p>
+        {editing ? (
+          <div className="space-y-2">
+            {cards.map((c, i) => (
+              <textarea
+                key={c.id}
+                autoFocus={i === 0}
+                aria-label={`Bullet point ${i + 1}`}
+                className="h-16 w-full p-2 text-sm"
+                value={drafts[i] ?? ''}
+                onChange={(e) => setDrafts((d) => d.map((x, j) => (j === i ? e.target.value : x)))}
+              />
+            ))}
+            <p className="text-xs text-slate-600">Clear a line to leave it out.</p>
+            <div className="flex gap-2">
+              <Button variant="primary" onClick={saveEdit} disabled={drafts.every((d) => !d.trim())}>Save</Button>
+              <Button variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <ul className="space-y-2">
+              {cards.map((c) => (
+                <li key={c.id} className={`rounded-lg bg-accent-soft px-3 py-2.5 text-sm font-medium ${decisions[c.id]?.status === 'skipped' ? 'text-slate-400 line-through' : 'text-ink'}`}>
+                  <MarkEstimates text={shown(c)} answer={answer} />
+                </li>
+              ))}
+            </ul>
+            {estimated && <p className="text-xs text-slate-600">Numbers with a dotted underline are estimates. Edit them to your real figures.</p>}
+            {!decided && (
+              <>
+                {placeholder && <p className="text-xs text-slate-600">Choose Edit to fill in or remove the [placeholder].</p>}
+                <div className="grid grid-cols-3 gap-2">
+                  <Button variant="primary" onClick={() => onDecide(all({ status: 'accepted' }))} disabled={placeholder}>
+                    {n === 1 ? 'Accept' : n === 2 ? 'Accept both' : 'Accept all'}
+                  </Button>
+                  <Button onClick={startEdit}>Edit</Button>
+                  <Button onClick={() => onDecide(all({ status: 'skipped' }))}>Skip</Button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const NUMBER = /\d[\d,.]*\+?%?/g;
+/** Numbers in a bullet that the user's answer doesn't contain (the model estimated them). */
+function estimatedNumbers(text: string, answer: string): string[] {
+  const said = answer.replace(/,/g, '');
+  return (text.match(NUMBER) ?? []).filter((n) => !said.includes(n.replace(/[,+%]|\.$/g, '')));
+}
+
+/** Underlines estimated numbers so they're easy to check, without blocking anything. */
+function MarkEstimates({ text, answer }: { text: string; answer: string }) {
+  const est = new Set(estimatedNumbers(text, answer));
+  if (!est.size) return <>{text}</>;
+  return (
+    <>
+      {text.split(/(\d[\d,.]*\+?%?)/g).map((part, i) =>
+        est.has(part) ? (
+          <span key={i} className="underline decoration-slate-500 decoration-dotted decoration-2 underline-offset-4" title="Estimate: change it to your real number">
+            {part}
+          </span>
+        ) : (
+          <span key={i}>{part}</span>
+        ),
+      )}
+    </>
   );
 }
 

@@ -1,11 +1,11 @@
 // The five endpoints from docs/api-contract.md as plain async functions. The backend only calls these.
 import type { z } from 'zod';
-import type { Fact, PostingRequirement, Requirement, ResumeDoc, Suggestion } from '../../shared/types';
+import type { Fact, PostingRequirement, Requirement, ResumeDoc, Suggestion, SuggestionOp } from '../../shared/types';
 import { generateJson } from './llm';
 import * as P from './prompts';
 import * as S from './schemas';
 import type { AnalyzeResult, ClaimWarning } from './schemas';
-import { LIMITS, mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
+import { LIMITS, mergeConfirmed, tidyExtractedRequirements, checkClaims, cleanBullets, factRestatesUser, foldBulletlessEntries, resumeLines, stripMarker, nextChildId, nextId, norm, pastTenseLead, placeNewWork, plainWords, withTools, sanitizeGapsAndTrims, sanitizeSuggestion, stripPlaceholders, toRequirements } from './validate';
 
 export class InputError extends Error {
   readonly code = 'invalid_input';
@@ -19,7 +19,7 @@ const needText = (t: string | undefined, what: string) => {
 
 /** Compact doc view for prompts: ids and text only (rule 6: minimal data to the provider). */
 const docForPrompt = (doc: ResumeDoc) =>
-  doc.sections.map((s) => ({ section: s.title, entries: s.entries.map((e) => ({ id: e.id, title: e.title, meta: e.meta, bullets: e.bullets.map((b) => ({ id: b.id, text: b.text })) })) }));
+  doc.sections.map((s) => ({ sectionId: s.id, section: s.title, entries: s.entries.map((e) => ({ id: e.id, title: e.title, meta: e.meta, bullets: e.bullets.map((b) => ({ id: b.id, text: b.text })) })) }));
 const factsForPrompt = (facts: Fact[]) => facts.map(({ id, title, details, parentId, origin }) => ({ id, title, details, parentId, origin }));
 
 // ---------- 1. parse-resume ----------
@@ -102,7 +102,7 @@ export async function analyzePosting(
     suggestions.push(r.suggestion);
     notes.push(...r.notes);
   }
-  const { reqs, notes: reqNotes } = toRequirements(modelReqs, suggestions, input.facts);
+  const { reqs, notes: reqNotes } = toRequirements(modelReqs, suggestions, input.facts, input.doc);
   notes.push(...reqNotes);
   const { gaps, trims } = sanitizeGapsAndTrims(out.gaps, out.trims, reqs, input.doc);
   for (const r of reqs) if ((r.base === 'bank' || r.base === 'none') && !r.resolvedBy.length && !gaps.some((g) => g.reqId === r.id)) notes.push(`${r.id}: missing gap entry`);
@@ -134,6 +134,11 @@ export async function chat(input: { requirement: Requirement; message: string; h
   let suggestion: Suggestion | null = null;
   if (out.suggestion) {
     const sg = { ...out.suggestion, id: nextId(input.existingSuggestionIds, 'S-'), sources: out.suggestion.sources.map((s) => remap.get(s) ?? s), reqIds: [input.requirement.id], fromBank: true };
+    if (newFact) {
+      const placed = placeNewWork(sg.op, newFact, input.doc);
+      if (JSON.stringify(placed) !== JSON.stringify(sg.op)) notes.push(`suggestion moved: ${JSON.stringify(sg.op)} -> ${JSON.stringify(placed)}`);
+      sg.op = placed;
+    }
     const r = sanitizeSuggestion(sg, { facts: allFacts, doc: input.doc, reqIds: new Set([input.requirement.id]) });
     if (r.ok) { suggestion = r.suggestion; notes.push(...r.notes); } else notes.push(`dropped ${r.reason}`);
   }
@@ -145,6 +150,59 @@ export async function chat(input: { requirement: Requirement; message: string; h
     : null;
   if (out.newFact && !suggestion) notes.push('fact saved without a valid suggestion');
   return { reply: out.reply, newFact, suggestion, requirementUpdate: ru, notes };
+}
+
+// ---------- 3b. gap-bullets: one answer -> a fact + 3 bullet points, reviewed together ----------
+export interface GapBulletsResult { needMore: string; fact: Fact | null; suggestions: Suggestion[]; requirementUpdate: { reqId: string; base: Requirement['base']; evidence: string[] } | null; notes: string[] }
+export async function gapBullets(input: { requirement: Requirement; answer: string; facts: Fact[]; doc: ResumeDoc; existingSuggestionIds: string[] }): Promise<GapBulletsResult> {
+  needText(input.answer, 'Answer');
+  const user = [
+    `REQUIREMENT: ${JSON.stringify({ id: input.requirement.id, text: input.requirement.text })}`,
+    `FACT BANK:\n${JSON.stringify(factsForPrompt(input.facts))}`,
+    `RESUME:\n${JSON.stringify(docForPrompt(input.doc))}`,
+    `STUDENT ANSWER: ${input.answer}`,
+  ].join('\n\n');
+  const notes: string[] = [];
+  let out: z.infer<typeof S.GapBulletsOutput> = { needMore: '', fact: null, placement: null, tools: [], bullets: [] };
+  let problem: string | null = null;
+  // Rule 3: only the user's words become facts. One retry with the problem named, then give up rather than save a wrong fact.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const prompt = problem ? `${user}\n\nYour previous answer was rejected: ${problem}. Copy numbers and words exactly from the student answer.` : user;
+    out = await generateJson({ name: 'gap_bullets', system: P.GAP_BULLETS_SYSTEM, user: prompt, schema: S.GapBulletsOutput, maxTokens: 4000 });
+    problem = out.fact ? factRestatesUser(out.fact, input.answer) : null;
+    if (!problem) break;
+  }
+  if (problem && out.fact) {
+    // Keep the student's own words as the fact rather than asking them again.
+    notes.push(`fact replaced with the answer as written: ${problem}`);
+    out.fact = { ...out.fact, details: [input.answer.trim()] };
+    if (factRestatesUser(out.fact, input.answer)) out.fact = { ...out.fact, title: input.answer.trim().split(/[.,;\n]/)[0].slice(0, 60) };
+  }
+  if (!out.fact || !out.bullets.length) {
+    return { needMore: out.needMore.trim() || 'Could you say a bit more: what did you build or use, and what was your part?', fact: null, suggestions: [], requirementUpdate: null, notes };
+  }
+  const taken = input.facts.map((f) => f.id);
+  const parent = out.fact.parentId && taken.includes(out.fact.parentId) ? out.fact.parentId : undefined;
+  const fact: Fact = { ...out.fact, id: parent ? nextChildId(parent, taken) : nextId(taken, 'U'), parentId: parent, origin: 'user' };
+  const allFacts = [...input.facts, fact];
+  // Only tools the student actually named go in a new entry's title.
+  const said = input.answer.toLowerCase();
+  const tools = [...new Set(out.tools.map((t) => t.trim()).filter((t) => t && said.includes(t.toLowerCase())))];
+  let placement: SuggestionOp = out.placement ?? { kind: 'entry', sectionId: '', entryTitle: fact.title, entryMeta: fact.meta ?? '' };
+  if (placement.kind === 'entry') placement = { ...placement, entryTitle: withTools(placement.entryTitle, tools) };
+  const op = placeNewWork(placement, fact, input.doc);
+  const ids = [...input.existingSuggestionIds];
+  const suggestions: Suggestion[] = [];
+  for (const b of out.bullets.slice(0, 3)) {
+    const id = nextId(ids, 'S-');
+    ids.push(id);
+    const sg: Suggestion = { id, reqIds: [input.requirement.id], sources: [fact.id], current: '(no bullet yet)', suggested: pastTenseLead(plainWords(b.suggested).replace(/\.$/, '')), why: b.why, kind: 'detail', fromBank: true, op };
+    // Gap bullets may add results the answer didn't state (the card marks those numbers), so no red flag here.
+    const r = sanitizeSuggestion(sg, { facts: allFacts, doc: input.doc, reqIds: new Set([input.requirement.id]), noFlags: true });
+    if (r.ok) { suggestions.push(r.suggestion); notes.push(...r.notes); } else notes.push(`dropped ${r.reason}`);
+  }
+  if (!suggestions.length) return { needMore: 'Could you say a bit more: what did you build or use, and what was your part?', fact: null, suggestions: [], requirementUpdate: null, notes };
+  return { needMore: '', fact, suggestions, requirementUpdate: { reqId: input.requirement.id, base: 'bank', evidence: [fact.id] }, notes };
 }
 
 // ---------- 4. check-claims ----------

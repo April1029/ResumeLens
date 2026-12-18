@@ -20,10 +20,12 @@ const isLink = (s: string) => /^https?:\/\/\S+$/.test(s.trim());
  * with the resume, straight into the Tailor workspace. Requirements show up on the evidence map.
  */
 export function NewTailoring() {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   const bases = state.versions.filter((v) => v.kind !== 'job');
   const defaultVersion = bases.find((v) => v.isDefault) ?? bases[0];
-  const [input, setInput] = useState('');
+  // Kept in the store so going back to Check facts and returning doesn't lose it.
+  const input = state.postingDraft;
+  const setInput = (text: string) => dispatch({ type: 'setPostingDraft', text });
   const [base, setBase] = useState(defaultVersion?.id ?? '');
   const [live, setLive] = useState<{ link: string; text: string } | null>(null);
 
@@ -35,7 +37,9 @@ export function NewTailoring() {
   return (
     <Shell>
       <div className="mx-auto max-w-2xl">
-        {state.firstRun && <Stepper current={2} className="mb-8" />}
+        {state.firstRun && (
+          <Stepper current={2} className="mb-8" onStep={(i) => (i === 0 ? dispatch({ type: 'backToUpload' }) : dispatch({ type: 'backToFacts' }))} />
+        )}
         <h1 className="text-2xl font-semibold tracking-tight">New tailoring</h1>
         <p className="mt-1 text-slate-600">
           We’ll make a separate copy for this job. Your {bases.find((v) => v.id === base)?.name ?? 'Master'} resume stays unchanged.
@@ -67,7 +71,9 @@ export function NewTailoring() {
             </label>
           )}
 
-          <div className="flex justify-end">
+          <div className="flex items-center justify-between">
+            {/* First run: back to Check facts. A later tailoring started from Profile: back to Profile. */}
+            <Button onClick={() => dispatch(state.firstRun ? { type: 'backToFacts' } : { type: 'go', view: 'profile' })}>← Back</Button>
             <Button variant="primary" disabled={!input.trim()} onClick={() => setLive({ link, text: link ? '' : input })}>Continue</Button>
           </div>
         </Card>

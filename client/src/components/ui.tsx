@@ -32,8 +32,8 @@ export function Button({
 /** Status palette: only used for evidence status, always with icon + label. */
 export const EVIDENCE: Record<EvidenceState, { icon: string; label: string; fill: string; soft: string }> = {
   on: { icon: '●', label: 'On resume', fill: 'bg-found', soft: 'bg-found-soft' },
-  clearer: { icon: '◐', label: 'Could be clearer', fill: 'bg-partial', soft: 'bg-partial-soft' },
-  bank: { icon: '◆', label: 'In your bank', fill: 'bg-bank', soft: 'bg-bank-soft' },
+  clearer: { icon: '◐', label: 'Could be stronger', fill: 'bg-partial', soft: 'bg-partial-soft' },
+  bank: { icon: '◆', label: 'You have it, not on this resume', fill: 'bg-bank', soft: 'bg-bank-soft' },
   none: { icon: '○', label: 'No evidence yet', fill: 'bg-paper border-dashed', soft: 'bg-paper' },
 };
 

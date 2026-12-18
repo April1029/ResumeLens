@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { ApiError, deleteAccount, exportUrl, loadData, replaceData, signIn, signOut, signUp, userMessage } from '../lib/api';
+import { ApiError, loadData, replaceData, signIn, signOut, signUp, userMessage } from '../lib/api';
 import { useStore } from '../state/store';
 import type { SaveStatus } from '../state/sync';
 import { Button, Modal } from './ui';
@@ -102,9 +102,6 @@ function SignInForm({ onDone }: { onDone: () => void }) {
 
 function AccountPanel({ onDone }: { onDone: () => void }) {
   const { state, dispatch } = useStore();
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const out = async () => {
@@ -118,62 +115,13 @@ function AccountPanel({ onDone }: { onDone: () => void }) {
     dispatch({ type: 'reset' });
     onDone();
   };
-  const remove = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await deleteAccount({ password });
-      dispatch({ type: 'setUser', user: null });
-      dispatch({ type: 'reset' });
-      dispatch({ type: 'toast', text: 'Your account and everything saved in it were deleted.' });
-      onDone();
-    } catch (e) {
-      setError(e instanceof ApiError && e.code === 'invalid_credentials' ? 'That password isn’t right.' : userMessage(e));
-      setBusy(false);
-    }
-  };
 
   return (
     <div className="space-y-4 text-sm">
       <p>
         Signed in as <strong>{state.user?.email}</strong>
       </p>
-      <div className="flex flex-wrap gap-2">
-        <a className="inline-flex items-center border-2 border-ink bg-paper px-3 py-1.5 text-sm font-bold hover:bg-accent-soft" href={exportUrl} download>
-          Download my data
-        </a>
-        <Button onClick={out} disabled={busy}>Sign out</Button>
-      </div>
-      <div className="border-t border-ink pt-4">
-        {confirmDelete ? (
-          <form
-            className="space-y-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void remove();
-            }}
-          >
-            <p className="font-bold">Delete your account and everything saved in it? This can’t be undone.</p>
-            <label className="block font-medium">
-              Type your password to confirm
-              <input type="password" autoComplete="current-password" required className="mt-1 w-full rounded-lg border border-ink px-3 py-2 font-normal" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </label>
-            {error && (
-              <p role="alert" className="font-bold">
-                {error}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button type="submit" variant="primary" disabled={busy || !password}>Delete everything</Button>
-              <Button type="button" variant="ghost" onClick={() => setConfirmDelete(false)}>Cancel</Button>
-            </div>
-          </form>
-        ) : (
-          <button className="text-xs font-bold underline decoration-2 underline-offset-2" onClick={() => setConfirmDelete(true)}>
-            Delete my account…
-          </button>
-        )}
-      </div>
+      <Button onClick={out} disabled={busy}>Sign out</Button>
     </div>
   );
 }

@@ -47,6 +47,14 @@ export const ChatRequest = z.object({
   existingSuggestionIds: z.array(z.string()).max(200).default([]),
 });
 
+export const GapBulletsRequest = z.object({
+  requirement: RequirementInput,
+  answer: text.max(4000),
+  facts,
+  doc: ResumeDocSchema,
+  existingSuggestionIds: z.array(z.string()).max(200).default([]),
+});
+
 export const CheckClaimsRequest = z.object({
   text: text.max(2000),
   sources: facts,

@@ -6,8 +6,8 @@ import { FactEditor, FactSummary } from '../components/FactGroups';
 import { FACT_GROUPS, skillChips } from '../lib/facts';
 
 /**
- * Edit facts, opened from the Master row in Profile. Changes stay in a draft until "Save facts",
- * so leaving with "Back to Profile" discards them.
+ * Edit facts, opened from the Master row in Profile. Changes stay in a draft until "Save facts";
+ * leaving with Back asks first when anything changed.
  */
 export function EditFacts() {
   const { state, dispatch } = useStore();
@@ -15,6 +15,10 @@ export function EditFacts() {
   const [editing, setEditing] = useState<FactCategory | null>(null);
   const [adding, setAdding] = useState(false);
   const closeAdd = useCallback(() => setAdding(false), []);
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const changed = JSON.stringify(draft) !== JSON.stringify(state.facts);
+  const toProfile = () => dispatch({ type: 'go', view: 'profile' });
+  const back = () => (changed ? setConfirmLeave(true) : toProfile());
 
   const save = () => {
     // Drop blank detail lines left from editing.
@@ -25,7 +29,7 @@ export function EditFacts() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">
-      <button className="text-sm font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => dispatch({ type: 'go', view: 'profile' })}>
+      <button className="text-sm font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={back}>
         Back to Profile
       </button>
       <h1 className="mt-6 text-3xl font-semibold tracking-tight">Your facts</h1>
@@ -61,10 +65,21 @@ export function EditFacts() {
         })}
       </div>
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Button onClick={back}>← Back</Button>
         <Button onClick={() => setAdding(true)}>Add a fact</Button>
-        <Button variant="primary" onClick={save}>Save facts</Button>
+        <Button className="ml-auto" variant="primary" onClick={save}>Save facts</Button>
       </div>
+
+      {confirmLeave && (
+        <Modal title="Discard your changes?" onClose={() => setConfirmLeave(false)}>
+          <p className="text-sm text-slate-700">Your edits to these facts haven’t been saved.</p>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <Button onClick={() => setConfirmLeave(false)}>Keep editing</Button>
+            <Button variant="primary" onClick={toProfile}>Discard changes</Button>
+          </div>
+        </Modal>
+      )}
 
       {adding && <AddFactModal facts={draft} onAdd={(f) => setDraft((d) => [...d, f])} onClose={closeAdd} />}
     </div>

@@ -25,6 +25,12 @@ New screen: **Edit facts** (opened from the Master row in Profile).
 - ReviewFacts: Continue goes straight to the job posting step (dispatch `finishOnboarding`), not to `detail`.
 - Delete the `AddDetail` component and the `'detail'` step (also remove it from `OnboardingStep` in `state/store.tsx` and from the step-index map).
 
+### Going back during setup
+Reference: `03_check_facts.png` and `04_job_posting.png`.
+- Check facts and Job posting each get a secondary **← Back** button at the bottom left (Back on Job posting goes to Check facts; Back on Check facts goes to Upload). Going back keeps everything already entered.
+- Completed steps in the setup stepper (the ✓ ones) are links to that step.
+- For a later tailoring started from Profile (no stepper), Back on Job posting goes to Profile.
+
 ### `screens/NewTailoring.tsx`
 - Remove the "Demo: use sample posting" button and the "Prototype: any link or text reads as the Lumen Labs sample" line.
 - On a first run, show the 3-step stepper with Upload and Check facts done and Job posting current. Hide it for later tailorings (needs a flag in the store, e.g. `firstRun`).
@@ -47,12 +53,35 @@ New screen: **Edit facts** (opened from the Master row in Profile).
 ### Edit facts (new screen)
 - Reuse the fact groups from the onboarding Check facts step, inside the app shell (Profile tab active), with no setup stepper.
 - Top: "Back to Profile" link. Heading "Your facts", text: "Every suggestion is checked against these facts. Fixes apply to your next tailoring; copies you already saved stay as they are."
-- Each group has an **Edit** button (no "Looks right"). Bottom: **Add a fact** and a primary **Save facts** button that returns to Profile.
+- Each group has an **Edit** button (no "Looks right"). Bottom: **← Back** (to Profile, discards unsaved changes after a confirm if anything changed), **Add a fact**, and a primary **Save facts** button that returns to Profile.
 
-### `screens/tailor/Tailor.tsx` (gap card)
-- In `GapBody`, remove the "Plan to learn it" button. Gaps offer only "Reframe a related skill" and "Add a real experience".
-- Change the Explore gaps note to "Optional. Nothing found yet; add a real experience if you have one."
-- Remove the learning list entirely: `learning` state, `addLearning` / `removeLearning` actions in `state/store.tsx`, the `LearningItem` usage, and the "On your learning list" block in `Summary.tsx`.
+### `screens/tailor/Tailor.tsx` (evidence map summary)
+- Remove the four summary boxes (On resume / Could be clearer / In your bank / No evidence yet) and the line "All N required items have evidence. N to review".
+- Replace them with one sentence under the "Evidence map" heading, bold first part plus a lighter second part, for example: **"You meet both required items."** "1 suggested edit is waiting." When some required items lack evidence: **"You have evidence for 4 of 6 required items."** When nothing is pending: "All suggestions reviewed."
+- The sections below (Review suggestions, Explore gaps, Already covered) stay as they are; each requirement keeps its status icon and label.
+
+### `screens/tailor/Tailor.tsx` + `ChatPanel.tsx` (gaps: simpler flow)
+Reference: `06b_gap_tell_us.png` (input) and `06c_gap_bullets.png` (result).
+- Replace the gap options (Reframe a related skill, Add a real experience chat, Plan to learn it) with one simple form per gap requirement:
+  - Text: "Not on your resume yet. Share a little about any related experience, and we'll write resume bullet points for you to review."
+  - Label: "What have you done with <requirement>?" and one textarea (placeholder: "A project, course, internship or hackathon. What did you build or use, and what was your part?").
+  - Hint: "Only include things you've actually done. We never add skills you don't have."
+  - Buttons: primary **Write bullet points**, text button **Skip this one**.
+- On submit: save the answer as a fact, then generate 1–3 bullet points from it and show them right below as suggestion cards (each shows "Adds to <section · entry>", the bullet text, and Accept / Edit / Skip).
+- The requirement's status changes to "You have it, not on this resume". A small note shows the saved answer with a **Change answer** link.
+- Remove the chat panel (`ChatPanel.tsx`) and the reframe option. Remove the learning list entirely: `learning` state, `addLearning` / `removeLearning` actions in `state/store.tsx`, the `LearningItem` usage, and the "On your learning list" block in `Summary.tsx`.
+- Change the Explore gaps note to "Optional. Tell us about real experience and we'll write the bullet points."
+
+### `screens/tailor/SuggestionCard.tsx`
+Reference: `06d_suggestion_cards.png`.
+- Remove the "Based on" row (fact ID chips and fact titles) from every card. Keep the change, the "Why:" line and Accept / Edit / Skip.
+- Remove the "Is this true?" checkbox and its "Tick 'Is this true?' to accept" hint. "Adds detail" cards can be accepted directly.
+- Keep the `[placeholder]` rule (Accept stays locked until it is filled or removed) and the red "Stronger than your facts" flag.
+
+### Account dialog
+Reference: `08c_account_dialog.png`.
+- The dialog shows only "Signed in as <email>" and **Sign out**. Remove **Download my data** and **Delete my account…**.
+- Upload screen privacy note: remove "and you can delete them anytime" (no in-app delete any more).
 
 ### Remove all demo content
 - Delete every demo entry point: `returningUser` action and its links, "Demo:" buttons, "Fill with sample", "Use sample resume", "Use sample posting", and any "Prototype: …" or "in this prototype" helper text.
@@ -60,9 +89,12 @@ New screen: **Edit facts** (opened from the Master row in Profile).
 - Screens must read real user data from the API (`lib/api.ts`). Remove `data/demo.ts` and `data/logs.tsx` imports once nothing needs them; if something still depends on them, list it and ask before deleting.
 
 ## Unchanged
-Check facts during setup, Analyzing (`LiveLog`), and the Evidence map workspace apart from the gap card change above (`screens/tailor/Tailor.tsx`, `SuggestionCard.tsx`, `ChatPanel.tsx`).
+Check facts content during setup (apart from Back), Analyzing (`LiveLog`), and the Evidence map workspace apart from the summary and gap card changes above (`screens/tailor/Tailor.tsx`, `SuggestionCard.tsx`, `ChatPanel.tsx`).
 
 ## Decisions (settled)
+- Suggestion cards no longer show "Based on" facts or the "Is this true?" check.
+- Gaps use one form that writes bullet points; no chat, no reframe, no learning list.
+- The account dialog has Sign out only.
 1. "Plan to learn it" and the learning list are removed.
 2. Facts are edited through the "Edit facts" link on the Master row in Profile.
 3. "Be ready to explain" is removed from Summary, with no replacement.

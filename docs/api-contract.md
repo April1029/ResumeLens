@@ -230,6 +230,23 @@ When the user gives enough to save a fact:
 
 ---
 
+## 3b. `POST /api/gap-bullets`
+Explore gaps (redesign): the user answers "What have you done with <requirement>?" once. The answer becomes one fact and 3 bullet points that cite it; the user reviews the pair together. The client no longer uses `/api/chat`.
+
+Request: `{ requirement, answer, facts, doc, existingSuggestionIds? }`
+
+Response:
+```ts
+{
+  needMore: string;            // "" when bullets were written; otherwise one short question to show the user
+  fact: Fact | null;           // the saved answer (origin "user"); parentId set when it is part of an existing entry
+  suggestions: Suggestion[];   // 3 (fewer only if some fail the server checks), kind "detail", fromBank true, sources [fact.id], reqIds [requirement.id]
+  requirementUpdate: { reqId, base: 'bank', evidence: [fact.id] } | null;
+}
+```
+- Placement: work that is part of a resume entry uses `op: { kind: 'add', entryId }`; new work uses `op: { kind: 'entry', sectionId, entryTitle, entryMeta }`, which adds a new entry at the top of that section (all bullet points with the same `entryTitle` go under one heading). The server corrects the model when it attaches new work to an unrelated entry.
+- A vague answer saves nothing: `fact` is null, `suggestions` is empty and `needMore` asks for the missing part.
+
 ## 4. `POST /api/check-claims`
 
 Runs when the user edits a suggestion's text. Replaces the regex version in `checkClaims`.

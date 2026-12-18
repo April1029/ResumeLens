@@ -4,7 +4,7 @@ import type { ResumeDoc } from '../types';
 import { exportDocx, exportPdf } from '../lib/export';
 import { Button } from './ui';
 
-/** "Export" opens a small menu: PDF (the browser's print dialog, "Save as PDF") or Word. */
+/** "Export" opens a small menu: download a PDF or a Word file. */
 export function ExportMenu({ doc, name }: { doc: ResumeDoc; name: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -35,7 +35,7 @@ export function ExportMenu({ doc, name }: { doc: ResumeDoc; name: string }) {
             className="block w-full px-4 py-2.5 text-left text-sm font-bold hover:bg-accent-soft"
             onClick={() => {
               setOpen(false);
-              pdf();
+              void pdf();
             }}
           >
             PDF
@@ -60,7 +60,13 @@ export function ExportMenu({ doc, name }: { doc: ResumeDoc; name: string }) {
 function useExport(doc: ResumeDoc, name: string) {
   const { dispatch } = useStore();
   return {
-    pdf: () => exportPdf(doc, name),
+    pdf: async () => {
+      try {
+        await exportPdf(doc, name);
+      } catch {
+        dispatch({ type: 'toast', text: 'Couldn’t make the PDF. Try again, or export a Word file.' });
+      }
+    },
     docx: async () => {
       try {
         await exportDocx(doc, name);
@@ -76,7 +82,7 @@ export function ExportButtons({ doc, name }: { doc: ResumeDoc; name: string }) {
   const { pdf, docx } = useExport(doc, name);
   return (
     <div className="grid grid-cols-2 gap-2">
-      <Button onClick={pdf}>Export PDF</Button>
+      <Button onClick={() => void pdf()}>Export PDF</Button>
       <Button onClick={() => void docx()}>Export DOCX</Button>
     </div>
   );

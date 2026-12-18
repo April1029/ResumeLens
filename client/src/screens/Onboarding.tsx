@@ -12,7 +12,7 @@ import type { FactCategory } from '../types';
 import type { SaveStatus } from '../state/sync';
 
 export function Onboarding({ sync }: { sync: { status: SaveStatus; error: string } }) {
-  const { state } = useStore();
+  const { state, dispatch } = useStore();
   if (state.step === 'intro') return <Intro sync={sync} />;
   const idx = { welcome: 0, parsing: 0, review: 1 }[state.step];
   return (
@@ -21,7 +21,12 @@ export function Onboarding({ sync }: { sync: { status: SaveStatus; error: string
         <div className="mb-6 text-center">
           <Logo />
         </div>
-        <Stepper current={idx} />
+        <Stepper
+          current={idx}
+          // After going back to Upload, the facts already found keep Check facts (and Job posting, once reached) one click away.
+          reachable={state.facts.length ? (state.firstRun ? 2 : 1) : idx}
+          onStep={(i) => (i === 2 ? dispatch({ type: 'finishOnboarding' }) : dispatch({ type: 'goStep', step: i === 0 ? 'welcome' : 'review' }))}
+        />
         {state.step === 'welcome' && <Welcome />}
         {state.step === 'parsing' && <Parsing />}
         {state.step === 'review' && <ReviewFacts />}
@@ -84,7 +89,7 @@ function Welcome() {
       )}
 
       <p className="mt-6 rounded-xl border-2 border-ink bg-blue-soft p-3 text-sm">
-        <strong>Privacy.</strong> Your resume and facts are stored in your account only, and you can delete them anytime. Only the text needed for each analysis goes
+        <strong>Privacy.</strong> Your resume and facts are stored in your account only. Only the text needed for each analysis goes
         to our AI provider.
       </p>
     </Card>
@@ -153,11 +158,11 @@ function LiveParse({ input }: { input: { file: File } | { text: string } }) {
 
 function ReviewFacts() {
   const { state, dispatch } = useStore();
-  const [confirmed, setConfirmed] = useState<Set<FactCategory>>(new Set());
+  const confirmed = new Set(state.confirmedGroups);
   const [editing, setEditing] = useState<FactCategory | null>(null);
 
   const toggle = (c: FactCategory) => {
-    setConfirmed((s) => new Set(s).add(c));
+    dispatch({ type: 'confirmGroup', cat: c });
     setEditing(null);
   };
 
@@ -203,11 +208,12 @@ function ReviewFacts() {
           );
         })}
       </div>
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Button onClick={() => dispatch({ type: 'goStep', step: 'welcome' })}>← Back</Button>
         <p className="text-sm text-slate-500">
-          {confirmed.size} of {FACT_GROUPS.length} groups confirmed · Saved as your <strong>Master</strong> resume. Your master never changes when you tailor.
+          {confirmed.size} of {FACT_GROUPS.length} groups confirmed · Saved as your Master resume.
         </p>
-        <Button variant="primary" onClick={() => dispatch({ type: 'finishOnboarding' })}>Continue</Button>
+        <Button className="ml-auto" variant="primary" onClick={() => dispatch({ type: 'finishOnboarding' })}>Continue</Button>
       </div>
     </div>
   );

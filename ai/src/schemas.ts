@@ -62,6 +62,7 @@ const OpSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('replace'), bulletId: z.string() }),
   z.object({ kind: z.literal('add'), entryId: z.string() }),
   z.object({ kind: z.literal('swap'), removeEntryId: z.string(), entryTitle: z.string(), entryMeta: z.string(), factId: z.string() }),
+  z.object({ kind: z.literal('entry'), sectionId: z.string(), entryTitle: z.string(), entryMeta: z.string() }),
 ]);
 
 export const SuggestionSchema = z.object({
@@ -109,6 +110,16 @@ export const ChatOutput = z.object({
   newFact: FactSchema.nullable(),
   suggestion: SuggestionSchema.nullable(),
   requirementUpdate: z.object({ reqId: z.string(), base: EvidenceState, evidence: z.array(z.string()) }).nullable(),
+});
+
+export const GapBulletsOutput = z.object({
+  /** One short question when the answer has no concrete detail yet; empty otherwise. */
+  needMore: z.string(),
+  fact: FactSchema.nullable(),
+  placement: OpSchema.nullable(),
+  /** Languages, frameworks and tools the student named, exactly as written. */
+  tools: z.array(z.string()),
+  bullets: z.array(z.object({ suggested: z.string(), why: z.string() })),
 });
 
 export const DetailQuestionsOutput = z.object({

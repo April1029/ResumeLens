@@ -10,7 +10,7 @@ console.error = () => {};
 
 const unused = async () => { throw new Error('not expected in this test'); };
 const fakeAi = (over: Partial<Ai> = {}): Ai => ({
-  parseResume: unused, extractRequirements: unused, analyzePosting: unused, chat: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
+  parseResume: unused, extractRequirements: unused, analyzePosting: unused, chat: unused, gapBullets: unused, checkClaimsAI: unused, detailQuestions: unused, extractFact: unused,
   ...over,
 });
 const app = (over: Partial<Ai> = {}, rateLimitPerMin = 0) => createApp({ ai: fakeAi(over), rateLimitPerMin });
@@ -111,6 +111,20 @@ test('check-claims: mode selects whether the model runs; response matches the co
 test('detail-questions requires at least one fact', async () => {
   const res = await request(app()).post('/api/detail-questions').send({ facts: [] });
   assert.equal(res.status, 400);
+});
+
+test('gap-bullets fills defaults, strips notes, and rejects a missing answer', async () => {
+  let got: Parameters<Ai['gapBullets']>[0] | undefined;
+  const { resolvedBy: _r, ...req } = REQUIREMENTS[0];
+  const res = await request(app({
+    gapBullets: async (i) => { got = i; return { needMore: 'What was your part?', fact: null, suggestions: [], requirementUpdate: null, notes: ['x'] }; },
+  })).post('/api/gap-bullets').send({ requirement: req, answer: 'I used Spring.', facts: PARSED_FACTS, doc: MASTER_DOC });
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { needMore: 'What was your part?', fact: null, suggestions: [], requirementUpdate: null });
+  assert.deepEqual(got?.existingSuggestionIds, []);
+  const empty = await request(app()).post('/api/gap-bullets').send({ requirement: req, answer: 42, facts: PARSED_FACTS, doc: MASTER_DOC });
+  assert.equal(empty.status, 400);
+  assert.match(empty.body.error.message, /answer/);
 });
 
 test('extract-fact passes input through', async () => {

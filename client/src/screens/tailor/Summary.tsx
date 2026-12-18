@@ -18,7 +18,7 @@ interface Props {
 
 /** The resume entry a suggestion changes, for the "What changed" list (e.g. "ClubHub"). */
 function entryTitle(doc: ResumeDoc | undefined, s: Suggestion): string {
-  if (s.op.kind === 'swap') return s.op.entryTitle;
+  if (s.op.kind === 'swap' || s.op.kind === 'entry') return s.op.entryTitle;
   if (!doc) return '';
   for (const sec of doc.sections)
     for (const e of sec.entries) {
