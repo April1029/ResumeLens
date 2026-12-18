@@ -38,15 +38,25 @@ const timeoutMs = (tier: Tier) => Number(process.env.LLM_TIMEOUT_MS) || (tier ==
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const isTransient = (e: unknown) => [429, 500, 503].includes((e as { status?: number })?.status ?? 0);
 
-/** Provider overloads (503) and rate limits (429) are usually brief: retry with backoff, and switch to the backup model after two failures. */
+/**
+ * Provider overloads (503) and rate limits (429) are usually brief: retry with backoff, and switch to the backup model after two failures.
+ * A fast-tier call that hangs is retried once at once on the backup model: these normally take seconds, so a timeout is a stuck
+ * request, not a big job. Smart-tier timeouts are not retried (two 90 s tries would outlast the client's wait).
+ */
 async function callRaw(req: JsonRequest<z.ZodType>, jsonSchema: Record<string, unknown>, user: string): Promise<unknown> {
-  const primary = model(req.tier ?? 'smart');
-  const backup = fallbackModel(req.tier ?? 'smart');
+  const tier = req.tier ?? 'smart';
+  const primary = model(tier);
+  const backup = fallbackModel(tier);
+  let timedOut = false;
   for (let i = 0; ; i++) {
-    const useModel = i >= 2 && backup ? backup : primary;
+    const useModel = (i >= 2 || timedOut) && backup ? backup : primary;
     try {
       return await callOnce(req, jsonSchema, user, useModel);
     } catch (e) {
+      if (tier === 'fast' && !timedOut && e instanceof ModelError && e.code === 'timeout') {
+        timedOut = true;
+        continue;
+      }
       if (i >= 3 || !isTransient(e)) throw e;
       await sleep(1500 * 2 ** i);
     }

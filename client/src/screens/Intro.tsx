@@ -2,10 +2,12 @@ import { useRef, useState, type CSSProperties } from 'react';
 import { useStore } from '../state/store';
 import { Card, Chip, EvidenceBadge, Logo, PRESSABLE } from '../components/ui';
 import { LensOpening } from './LensOpening';
+import { AccountMenu } from '../components/AccountMenu';
+import type { SaveStatus } from '../state/sync';
 
 /**
  * Landing screen, shown before the setup stepper: the lens opening, the promise, one button.
- * Kept light on purpose: a still snapshot of the product fills the space instead of an animated demo, and
+ * Kept light on purpose: a still snapshot of the product fills the space instead of an animation, and
  * how the steps work is explained in the workspace when the user gets there (the "How this works" strip).
  */
 const PROMISES = ['Evidence, not a score', 'Every edit cites your facts', 'Gaps stay gaps'];
@@ -20,7 +22,7 @@ function rise(shown: boolean, delay: number): { className: string; style?: CSSPr
   return shown ? { className: 'motion-safe:animate-rise', style: { animationDelay: `${delay}ms` } } : { className: 'invisible' };
 }
 
-export function Intro() {
+export function Intro({ sync }: { sync: { status: SaveStatus; error: string } }) {
   const { dispatch } = useStore();
   const reduced = usePrefersReducedMotion();
   const iconRef = useRef<HTMLSpanElement>(null);
@@ -34,12 +36,15 @@ export function Intro() {
       {phase !== 'done' && (
         <LensOpening targetRef={iconRef} onArrive={() => setPhase((p) => (p === 'opening' ? 'arrived' : p))} onDone={() => setPhase('done')} />
       )}
-      <div className="px-4 pt-8 text-center">
+      <div className="flex items-center justify-between px-6 pt-6">
         <Logo
           iconRef={iconRef}
           ripple={phase !== 'opening' && !reduced}
           wordmarkClassName={`transition-all duration-500 ease-out ${phase === 'opening' ? '-translate-x-4 opacity-0' : 'translate-x-0 opacity-100'}`}
         />
+        <div style={r(0).style} className={`flex items-center gap-3 text-sm ${r(0).className}`}>
+          <AccountMenu {...sync} />
+        </div>
       </div>
 
       {/* The band: one bold, centered message and one action. */}
@@ -71,9 +76,9 @@ export function Intro() {
               className={`inline-flex items-center gap-2 bg-ink px-9 py-4 text-lg font-bold text-paper ${PRESSABLE}`}
               onClick={() => dispatch({ type: 'goStep', step: 'welcome' })}
             >
-              Get started →
+              Get started
             </button>
-            <p className="text-xs text-slate-600">About 3 minutes to set up. You do it once; every application reuses it.</p>
+            <p className="text-xs text-slate-600">About 2 minutes to set up. You do it once; every application reuses it.</p>
           </div>
         </div>
       </section>
@@ -83,16 +88,11 @@ export function Intro() {
         <Snapshot />
       </div>
 
-      <div style={r(400).style} className={`mt-10 text-center ${r(400).className}`}>
-        <button className="text-xs font-bold underline decoration-2 underline-offset-2 hover:text-accent-strong" onClick={() => dispatch({ type: 'returningUser' })}>
-          Demo: skip setup and open as a returning user →
-        </button>
-      </div>
     </div>
   );
 }
 
-/** A still frame of the product on the demo data: matched, improved with your approval, and a gap left as a gap. */
+/** A still frame of the product: matched, improved with your approval, and a gap left as a gap. */
 const SNAP_REQS = [
   { label: 'Writing automated tests', type: 'Required', state: 'on' as const },
   { label: 'CI/CD (we use GitLab CI)', type: 'Nice to have', state: 'on' as const, edited: true },
@@ -103,7 +103,7 @@ function Snapshot() {
   return (
     <figure className="mx-auto max-w-4xl">
       <p className="sr-only">
-        Example from the sample Lumen Labs posting: automated tests are already on the resume. CI/CD was shown as GitHub Actions, so ResumeLens suggested
+        Example: automated tests are already on the resume. CI/CD was shown as GitHub Actions, so ResumeLens suggested
         clearer wording based on the ClubHub project, and the user accepted it. Kubernetes has no evidence yet, and ResumeLens does not write it in.
       </p>
       {/* No hard shadow (reserved for pressable things), no pointer events, an "Example" tab: it reads as a picture. */}
@@ -153,7 +153,6 @@ function Snapshot() {
           </div>
         </div>
       </Card>
-      <figcaption className="mt-3 text-center text-xs text-slate-500">Example only, using the sample Lumen Labs posting.</figcaption>
     </figure>
   );
 }

@@ -1,10 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '../state/store';
-import { POSTING, REQUIREMENTS } from '../data/demo';
-import { analyzeLog } from '../data/logs';
-import { LiveLog, type LogStep } from '../components/LiveLog';
+import { ApiError, analyzePosting, fetchPosting, userMessage, type AnalyzeStage } from '../lib/api';
+import { TaskSteps, ErrorBox, type TaskStep } from '../components/TaskSteps';
+import { advance } from '../lib/progress';
 import { Button, Card } from '../components/ui';
-import type { Requirement } from '../types';
+import { Stepper } from '../components/Stepper';
 
 const hostOf = (s: string) => {
   try {
@@ -17,78 +17,42 @@ const isLink = (s: string) => /^https?:\/\/\S+$/.test(s.trim());
 
 /**
  * New tailoring: paste a link or the job description, then one log reads the posting and compares it
- * with the resume, straight into the Tailor workspace. Requirements show up on the evidence map, so
- * there's no separate "check what we found" step.
+ * with the resume, straight into the Tailor workspace. Requirements show up on the evidence map.
  */
 export function NewTailoring() {
-  const { state, dispatch } = useStore();
+  const { state } = useStore();
   const bases = state.versions.filter((v) => v.kind !== 'job');
   const defaultVersion = bases.find((v) => v.isDefault) ?? bases[0];
   const [input, setInput] = useState('');
   const [base, setBase] = useState(defaultVersion?.id ?? '');
-  const [running, setRunning] = useState(false);
+  const [live, setLive] = useState<{ link: string; text: string } | null>(null);
 
   const link = isLink(input) ? input.trim() : '';
-  const host = link ? hostOf(link) : null;
-  const reqs = REQUIREMENTS;
 
-  const steps: LogStep[] = useMemo(() => {
-    const read: LogStep[] = link
-      ? [
-          { label: `Opening ${host}`, done: `Read the posting from ${host}`, ms: 1000 },
-          { label: 'Finding company and role', done: `${POSTING.company} · ${POSTING.role}`, ms: 700 },
-        ]
-      : [{ label: 'Finding the posting in what you pasted', done: `Found ${POSTING.company} · ${POSTING.role}`, ms: 900 }];
-    return [...read, extractStep(reqs), ...analyzeLog(state.facts, reqs)];
-  }, [link, host, reqs, state.facts]);
-
-  if (running)
-    return (
-      <Shell>
-        <Card className="mx-auto max-w-lg p-8">
-          <h1 className="text-xl">Comparing your resume with the posting</h1>
-          <p className="mb-5 mt-1 text-sm text-slate-500">Suggestions only use facts from your bank.</p>
-          <LiveLog
-            steps={steps}
-            onDone={() =>
-              dispatch({
-                type: 'startSession',
-                session: {
-                  company: POSTING.company,
-                  role: POSTING.role,
-                  link,
-                  postingText: link ? POSTING.text : input,
-                  baseVersionId: base,
-                  requirements: reqs,
-                },
-              })
-            }
-          />
-        </Card>
-      </Shell>
-    );
+  if (live) return <LiveTailoring link={live.link} pasted={live.text} baseVersionId={base} onBack={() => setLive(null)} />;
 
   // One box: a link or the job description both work.
   return (
     <Shell>
       <div className="mx-auto max-w-2xl">
+        {state.firstRun && <Stepper current={2} className="mb-8" />}
         <h1 className="text-2xl font-semibold tracking-tight">New tailoring</h1>
         <p className="mt-1 text-slate-600">
           We’ll make a separate copy for this job. Your {bases.find((v) => v.id === base)?.name ?? 'Master'} resume stays unchanged.
         </p>
         <Card className="mt-6 space-y-4 p-6">
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="block text-sm font-bold text-ink">
             Job posting
             <textarea
-              className={`mt-1 w-full rounded-lg border border-ink p-3 text-sm font-normal ${isLink(input) || !input ? 'h-12 resize-none' : 'h-48'}`}
+              className={`mt-2 w-full rounded-lg border-2 border-ink p-3 text-sm font-normal ${input && !isLink(input) ? 'h-48' : 'h-24'}`}
               placeholder="Paste a job link, or the job description"
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
-            <span className="mt-1 block text-xs font-normal text-slate-500">Either works. Pasted text can include menus and footers; we’ll find the requirements.</span>
           </label>
+          <p className="text-xs text-slate-500">Links from Greenhouse, Lever, Ashby, Workday and SmartRecruiters work best. LinkedIn and Indeed block reading, so paste the text instead.</p>
 
-          {/* Only returning users with more than one version have a choice to make. */}
+          {/* Only users with more than one version have a choice to make. */}
           {bases.length > 1 && (
             <label className="block text-sm font-medium text-slate-700">
               Start from
@@ -103,31 +67,135 @@ export function NewTailoring() {
             </label>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button size="sm" variant="ghost" className="bg-blue-soft" onClick={() => setInput(POSTING.text)}>Demo: use sample posting</Button>
-            <Button variant="primary" disabled={!input.trim()} onClick={() => setRunning(true)}>Continue</Button>
+          <div className="flex justify-end">
+            <Button variant="primary" disabled={!input.trim()} onClick={() => setLive({ link, text: link ? '' : input })}>Continue</Button>
           </div>
-          <p className="text-xs text-slate-400">Prototype: any link or text reads as the Lumen Labs sample.</p>
         </Card>
       </div>
     </Shell>
   );
 }
 
-function extractStep(reqs: Requirement[]): LogStep {
-  const required = reqs.filter((r) => r.type === 'required').length;
-  return {
-    label: 'Pulling out requirements',
-    done: `Found ${required} required and ${reqs.length - required} nice-to-have`,
-    ms: 1600,
-    items: reqs.map((r) => (
-      <>
-        {r.short} <span className="text-slate-400">· {r.type === 'required' ? 'required' : 'nice-to-have'}</span>
-      </>
-    )),
-  };
-}
-
 function Shell({ children }: { children: ReactNode }) {
   return <div className="px-4 py-10">{children}</div>;
+}
+
+type Phase = { kind: 'running' } | { kind: 'paste'; message: string } | { kind: 'error'; message: string };
+
+const STEPS = ['Opening the posting', 'Pulling out requirements', 'Matching each one to your resume and fact bank', 'Checking every suggestion against your facts'];
+const STAGE_INDEX: Record<AnalyzeStage, number> = { reading: 1, comparing: 2, checking: 3 };
+
+/** fetch-posting (for links), then analyze-posting, which pulls out the requirements and compares them, with streamed stages. */
+function LiveTailoring({ link, pasted, baseVersionId, onBack }: { link: string; pasted: string; baseVersionId: string; onBack: () => void }) {
+  const { state, dispatch } = useStore();
+  const base = state.versions.find((v) => v.id === baseVersionId) ?? state.versions[0];
+  const [phase, setPhase] = useState<Phase>({ kind: 'running' });
+  const [steps, setSteps] = useState<TaskStep[]>(advance(STEPS, link && !pasted ? 0 : 1));
+  const [pasteText, setPasteText] = useState('');
+  /** Posting text we already have: pasted up front, or pasted after a link couldn't be read. */
+  const [given, setGiven] = useState(pasted);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (phase.kind !== 'running') return;
+    const ctl = new AbortController();
+    (async () => {
+      let text = given;
+      let company = '';
+      let role = '';
+      const done: Record<number, string> = {};
+      try {
+        if (!text) {
+          setSteps(advance(STEPS, 0));
+          try {
+            const p = await fetchPosting({ url: link }, { signal: ctl.signal });
+            text = p.text;
+            company = p.company ?? '';
+            role = p.role ?? '';
+            done[0] = `Read the posting from ${hostOf(link) ?? 'the link'}`;
+          } catch (e) {
+            if (ctl.signal.aborted) return;
+            if (e instanceof ApiError && (e.code === 'posting_blocked' || e.code === 'posting_unreadable' || e.code === 'not_found'))
+              return setPhase({ kind: 'paste', message: userMessage(e) });
+            throw e;
+          }
+        }
+        setSteps(advance(STEPS, 1, done));
+        const r = await analyzePosting(
+          { postingText: text, company: company || undefined, role: role || undefined, facts: state.facts, doc: base.doc },
+          { signal: ctl.signal, onProgress: (stage) => setSteps(advance(STEPS, STAGE_INDEX[stage], done)) },
+        );
+        setSteps(advance(STEPS, STEPS.length, done));
+        dispatch({
+          type: 'startSession',
+          session: {
+            company: r.company || company || 'Untitled company',
+            role: r.role || role || 'Untitled role',
+            link,
+            postingText: text,
+            baseVersionId: base.id,
+            requirements: r.requirements,
+            analysis: { suggestions: r.suggestions, gaps: r.gaps, trims: r.trims },
+          },
+        });
+      } catch (e) {
+        if (!ctl.signal.aborted) setPhase({ kind: 'error', message: userMessage(e) });
+      }
+    })();
+    return () => ctl.abort();
+    // state.facts and base are read once when the run starts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase.kind, link, given, attempt]);
+
+  if (phase.kind === 'paste')
+    return (
+      <Shell>
+        <Card className="mx-auto max-w-2xl space-y-4 p-6">
+          <h1 className="text-xl">Paste the job description</h1>
+          <p className="text-sm text-slate-600">{phase.message}</p>
+          <p className="text-xs text-slate-500">We’ll keep the link with this copy.</p>
+          <textarea aria-label="Job description" className="h-56 w-full rounded-lg border border-ink p-3 text-sm" value={pasteText} onChange={(e) => setPasteText(e.target.value)} />
+          <div className="flex justify-between gap-2">
+            <Button variant="ghost" onClick={onBack}>Back</Button>
+            <Button
+              variant="primary"
+              disabled={pasteText.trim().length < 50}
+              onClick={() => {
+                setGiven(pasteText);
+                setSteps(advance(STEPS, 1));
+                setPhase({ kind: 'running' });
+              }}
+            >
+              Continue
+            </Button>
+          </div>
+        </Card>
+      </Shell>
+    );
+
+  return (
+    <Shell>
+      <Card className="mx-auto max-w-lg p-8">
+        <h1 className="text-xl">Comparing your resume with the posting</h1>
+        <p className="mb-5 mt-1 text-sm text-slate-500">Suggestions only use facts from your bank.</p>
+        {phase.kind === 'error' ? (
+          <ErrorBox message={phase.message}>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setPhase({ kind: 'running' });
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </Button>
+            <Button size="sm" onClick={onBack}>Back</Button>
+          </ErrorBox>
+        ) : (
+          <TaskSteps steps={steps} />
+        )}
+      </Card>
+    </Shell>
+  );
 }

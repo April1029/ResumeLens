@@ -1,4 +1,4 @@
-// Demo scenario: mirrors docs/demo-scenario.md. All people, companies and details are fictional.
+// Test fixture: the fictional Jordan Lee + Lumen Labs scenario (docs/demo-scenario.md). Used by the ai and server tests, the live scripts, and the landing animation. Not shown as user data.
 import type { Application, Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim, Version } from '../types';
 
 export const RESUME_TEXT = `Jordan Lee

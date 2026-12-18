@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Fact, Requirement } from '../../types';
-import { Button, Chip, PRESSABLE } from '../../components/ui';
+import { Button, Chip } from '../../components/ui';
 
 export interface ChatMessage {
   role: 'assistant' | 'user';
@@ -12,20 +12,21 @@ export interface ChatMessage {
 interface Props {
   req: Requirement | undefined;
   messages: ChatMessage[];
-  quickReplies: string[];
   onSend: (text: string) => void;
   onOpenSuggestion: (id: string) => void;
+  /** Waiting for the server's reply. */
+  busy?: boolean;
 }
 
-export function ChatPanel({ req, messages, quickReplies, onSend, onOpenSuggestion }: Props) {
+export function ChatPanel({ req, messages, onSend, onOpenSuggestion, busy = false }: Props) {
   const [text, setText] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [messages.length, busy]);
 
   const send = (t: string) => {
-    if (!t.trim()) return;
+    if (!t.trim() || busy) return;
     onSend(t.trim());
     setText('');
   };
@@ -68,18 +69,14 @@ export function ChatPanel({ req, messages, quickReplies, onSend, onOpenSuggestio
             </div>
           </div>
         ))}
+        {busy && (
+          <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-md border-2 border-ink bg-paper px-3 py-2 text-sm text-slate-600">
+            <span className="h-3 w-3 animate-spin rounded-full border-2 border-accent-strong border-t-transparent" aria-hidden /> Thinking…
+          </div>
+        )}
         <div ref={endRef} />
       </div>
       <div className="border-t border-ink p-3">
-        {quickReplies.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {quickReplies.map((q) => (
-              <button key={q} className={`rounded-full bg-accent-soft px-3 py-1 text-left text-xs font-bold ${PRESSABLE}`} onClick={() => send(q)}>
-                Demo: “{q}”
-              </button>
-            ))}
-          </div>
-        )}
         <form
           className="flex gap-2"
           onSubmit={(e) => {
@@ -95,7 +92,7 @@ export function ChatPanel({ req, messages, quickReplies, onSend, onOpenSuggestio
             disabled={!req}
             onChange={(e) => setText(e.target.value)}
           />
-          <Button type="submit" variant="primary" disabled={!req || !text.trim()}>Send</Button>
+          <Button type="submit" variant="primary" disabled={!req || !text.trim() || busy}>Send</Button>
         </form>
       </div>
     </div>

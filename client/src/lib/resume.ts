@@ -93,7 +93,7 @@ const SCALE_WORDS = ['hundreds', 'thousands', 'millions', 'dozens'];
 /**
  * Lightweight claim check used when the user edits a suggestion.
  * Flags strong verbs and numbers that don't appear anywhere in the cited facts.
- * (The real version would ask the model to compare against facts; this keeps the prototype honest.)
+ * The server's check-claims also asks the model; this instant check runs while the user types.
  */
 export function checkClaims(text: string, sources: Fact[]): string[] {
   const factText = sources.flatMap((f) => [f.title, ...f.details]).join(' ').toLowerCase();

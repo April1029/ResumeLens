@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { InputError, ModelError } from '../../ai/src/index';
-import { MASTER_DOC, PARSED_FACTS } from '../../client/src/data/demo';
+import { MASTER_DOC, PARSED_FACTS } from '../../shared/fixtures/demo';
 import * as api from '../../client/src/lib/api';
 import { createApp, type Ai } from '../src/app';
 

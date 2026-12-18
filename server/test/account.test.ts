@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
-import { MASTER_DOC, PARSED_FACTS } from '../../client/src/data/demo';
+import { MASTER_DOC, PARSED_FACTS } from '../../shared/fixtures/demo';
 import { createApp } from '../src/app';
 import { openDb, type Db } from '../src/db/index';
 

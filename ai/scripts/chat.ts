@@ -1,6 +1,6 @@
 // Live check for chat (contract endpoint 3). Scenarios run in parallel on Jordan's data, requirement R10 (AWS).
 import type { Fact } from '../../shared/types';
-import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS } from '../../client/src/data/demo';
+import { ALL_DETAIL_FACTS, MASTER_DOC, PARSED_FACTS, REQUIREMENTS } from '../../shared/fixtures/demo';
 import { chat, type ChatResult } from '../src/tasks';
 
 const facts: Fact[] = [...PARSED_FACTS, ...ALL_DETAIL_FACTS];

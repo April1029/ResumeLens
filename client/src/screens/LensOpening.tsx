@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
-import { MASTER_DOC } from '../data/demo';
+import { MASTER_DOC } from '../../../shared/fixtures/demo';
 import { LensMark } from '../components/ui';
 
 /**
