@@ -78,7 +78,7 @@ Add `?hints=off` to the URL (e.g. `http://localhost:5173/?hints=off`) to hide th
 Use **Reset demo** (top right) to start over, or "skip setup and open as a returning user" on the welcome screen to jump straight to a profile with past applications.
 
 ## Next Steps
-- Node.js + Express backend with a language-model API for real parsing and analysis, keeping the "no invented facts" rules in the prompt and validating every returned reference.
-- Saving data: either accounts with PostgreSQL, or local-first (data stays in the browser, with Export / Import as backup). To be decided by the team.
+- ~~Node.js + Express backend with a language-model API~~ **Built** in [`server/`](server/README.md), using Gemini: the AI endpoints, reading job links (Greenhouse, Lever, Ashby, Workday, SmartRecruiters) and resume uploads (PDF, DOCX), accounts with saved data (PostgreSQL), and a one-image deploy (Docker / Render). Next: run it against the live Gemini API, and connect the prototype screens to it through `client/src/lib/api.ts`.
+- ~~Saving data~~ **Decided: accounts with PostgreSQL** (see [`docs/api-contract.md`](docs/api-contract.md) section 8).
 - A browser extension that captures a posting from any site, including login-only ones, and hands it to ResumeLens.
 - Usability testing with think-aloud tasks: review all suggestions, handle a gap, and find which resume version led to an interview.

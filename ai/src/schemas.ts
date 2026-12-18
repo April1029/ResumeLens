@@ -1,7 +1,7 @@
-// Zod schemas mirroring client/src/types.ts (the contract in docs/api-contract.md).
+// Zod schemas mirroring shared/types.ts (the contract in docs/api-contract.md).
 // `satisfies z.ZodType<T>` makes tsc fail if the client types drift from these.
 import { z } from 'zod';
-import type { Fact, Gap, Requirement, ResumeDoc, Suggestion, Trim } from '../../client/src/types';
+import type { Fact, Gap, PostingRequirement, Requirement, ResumeDoc, Suggestion, Trim } from '../../shared/types';
 
 export const FactSchema = z.object({
   id: z.string(),
@@ -43,6 +43,14 @@ export const ModelRequirementSchema = z.object({
   evidence: z.array(z.string()),
   note: z.string(),
 });
+
+/** A requirement as read from the posting (no comparison yet). */
+export const PostingRequirementSchema = z.object({
+  id: z.string(),
+  text: z.string(),
+  short: z.string(),
+  type: z.enum(['required', 'nice']),
+}) satisfies z.ZodType<PostingRequirement>;
 
 export const FlagSchema = z.object({
   kind: z.enum(['stronger', 'unsupported']),
@@ -88,6 +96,12 @@ export const AnalyzeOutput = z.object({
   suggestions: z.array(SuggestionSchema),
   gaps: z.array(GapSchema),
   trims: z.array(TrimSchema),
+});
+
+export const ExtractRequirementsOutput = z.object({
+  company: z.string(),
+  role: z.string(),
+  requirements: z.array(PostingRequirementSchema),
 });
 
 export const ChatOutput = z.object({

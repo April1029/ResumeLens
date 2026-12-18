@@ -1,16 +1,20 @@
 # ResumeLens API contract (draft v0.2)
 
-Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint); the HTTP routes, storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
+Status: **proposal for team review.** The AI side is implemented as plain functions in [`ai/`](../ai/README.md) (one per endpoint), and the HTTP routes in [`server/`](../server/README.md); storage and the client wiring are not built yet. The prototype currently reads scripted data from `client/src/data/demo.ts`; each endpoint below replaces one piece of it.
 
-All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`client/src/types.ts`](../client/src/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
+All request and response bodies are JSON. Types named here (`Fact`, `ResumeDoc`, `Requirement`, `Suggestion`, `Gap`, `Trim`, `EvidenceState`) are the ones in [`shared/types.ts`](../shared/types.ts). They are the contract: if the server returns these shapes, the existing UI works with few changes.
 
 | # | Endpoint | Replaces in the prototype | Used by |
 |---|---|---|---|
 | 1 | `POST /api/parse-resume` | `PARSED_FACTS`, `MASTER_DOC`, `PARSE_LOG` | Onboarding |
+| 2a | `POST /api/extract-requirements` | `REQUIREMENTS` on the "Check what we found" step | New tailoring |
 | 2 | `POST /api/analyze-posting` | `REQUIREMENTS`, `SUGGESTIONS`, `GAPS`, `TRIMS` | New tailoring |
 | 3 | `POST /api/chat` | `CHAT_SCRIPT`, `CHAT_FACT`, `CHAT_SUGGESTION` | Gap chat panel |
 | 4 | `POST /api/check-claims` | regex `checkClaims` in `lib/resume.ts` | Editing a suggestion |
 | 5 | `POST /api/detail-questions` and 5b `POST /api/extract-fact` | `DETAIL_QUESTIONS` | Onboarding detail step |
+| 6 | `POST /api/fetch-posting` | the scripted "Reading the job posting" log | Job posting step |
+| 7 | `POST /api/extract-text` | the upload button reading `RESUME_TEXT` | Onboarding upload |
+| 8 | `/api/auth/*`, `/api/me/*` | the in-memory store (`state/store.tsx`): data now survives a reload | Accounts, Profile, Applications |
 
 ## Ground rules (apply to every endpoint)
 
@@ -29,9 +33,10 @@ These are the product's promises, so the **server enforces them in code**, not o
 { "error": { "code": "invalid_input | model_error | model_output_invalid | rate_limited | timeout", "message": "human-readable", "retryable": true } }
 ```
 
-- `400` for `invalid_input` (empty text, text over 30,000 characters, missing fields).
+- `400` for `invalid_input` (empty text, text over 30,000 characters, missing fields, body that is not JSON). `413` with `invalid_input` when the body is over 200 KB.
 - `502` for `model_error` or `model_output_invalid` (the model's output still failed validation after one automatic retry).
-- `429` / `504` for `rate_limited` / `timeout`.
+- `429` / `504` for `rate_limited` / `timeout`. `429 rate_limited` is also returned by the server's own per-IP limit.
+- `404 not_found` for an unknown `/api` path; `500 internal_error` for a server bug (generic message, details only in server logs).
 - In code: `InputError` (400) and `ModelError` with `code` (`model_error`, `model_output_invalid`, `rate_limited`, `timeout`) are thrown by the functions in `ai/`; the route layer maps them to the statuses above.
 - The client shows a plain-language message and keeps the user's input. It never falls back to invented content.
 
@@ -69,6 +74,24 @@ File upload (PDF/DOCX to text) happens before this call. For now the client send
 
 ---
 
+## 2a. `POST /api/extract-requirements`
+
+Reads the posting only (no resume) so the user can check the requirements before anything is compared: switch required / nice-to-have, remove misreads. Fast model.
+
+**Request** `{ "postingText": "...", "company": "optional", "role": "optional" }`
+
+**Response `200`**
+
+```json
+{ "company": "Lumen Labs", "role": "Software Engineering Intern", "requirements": [ { "id": "R1", "text": "Experience building REST APIs", "short": "REST APIs", "type": "required" } ] }
+```
+
+- At most 12 requirements, ids `R1..Rn` in posting order, duplicates merged. Type `PostingRequirement` in `shared/types.ts`.
+- `company` / `role` are `""` when the posting doesn't say (the request's values win when given).
+- `400 invalid_input` when no requirements are found ("Check that the text is the job posting").
+
+The client sends the edited list to endpoint 2 as `requirements`.
+
 ## 2. `POST /api/analyze-posting` (core)
 
 Extracts requirements from the posting, matches each to evidence, drafts suggestions, and proposes gap options and lines to trim.
@@ -81,11 +104,14 @@ Extracts requirements from the posting, matches each to evidence, drafts suggest
   "company": "Lumen Labs",
   "role": "Software Engineering Intern, Summer 2027",
   "facts": [ /* Fact[]  the user's confirmed fact bank */ ],
-  "doc":   /* ResumeDoc  the version the user is tailoring from */ {}
+  "doc":   /* ResumeDoc  the version the user is tailoring from */ {},
+  "requirements": [ /* PostingRequirement[]  optional: the list the user confirmed after 2a */ ]
 }
 ```
 
 `company` and `role` are optional; if missing the server extracts them from the text.
+
+When `requirements` is sent (1 to 12, unique ids), the response's `requirements` are **exactly that list, in that order, with the user's `text`, `short` and `type`**; the model only decides `base`, `evidence` and `note`. The server enforces this: a requirement the model adds is dropped (with any suggestion that targets only it), and one it skips comes back as `base: "none"` with the note "Not checked this time. Compare again to check it." Without `requirements` the model extracts them itself, as before.
 
 **Response `200`**
 
@@ -139,6 +165,17 @@ Placeholders: if a number would help but is not in the facts, use `[number]` in 
 **`trims[]`** (type `Trim`): up to 8 `bulletId`s ordered from least to most useful for this posting, each with a `reason`. Used by "Make room"; the client decides how many to hide.
 
 **Limits:** at most 12 requirements and 14 suggestions. Target response time under 20 seconds; the client shows progress while waiting.
+
+**Progress (optional):** send `Accept: text/event-stream` to get server-sent events instead of one JSON body:
+
+```
+event: progress   data: {"stage":"reading"}     then "comparing" (the model call), then "checking" (server rules)
+: ping            (every 10 s, keeps proxies from closing the connection)
+event: result     data: { ...the 200 response above... }
+event: error      data: {"status":502,"error":{"code":"model_output_invalid","message":"...","retryable":true}}
+```
+
+A malformed request is still rejected before the stream starts, as a normal JSON error. In the client: `analyzePosting(input, { onProgress })`.
 
 ---
 
@@ -279,6 +316,63 @@ Same rule as chat: details restate only what the user said, including limits ("w
 
 ---
 
+## 6. `POST /api/fetch-posting`
+
+Turns a job link into posting text. No model call. The client then sends `text` (and `company`, `role`) to `analyze-posting`.
+
+**Request** `{ "url": "https://job-boards.greenhouse.io/lumen/jobs/123" }`
+
+**Response `200`**
+
+```json
+{ "url": "https://...", "source": "greenhouse | lever | ashby | workday | smartrecruiters | page", "company": "Lumen Labs", "role": "Software Engineering Intern", "text": "...", "truncated": false }
+```
+
+- `company` and `role` may be missing (some pages don't state them). The user can still edit both.
+- `truncated` is `true` when the text was cut to 30,000 characters.
+- `422 posting_blocked`: a site known to block reading (LinkedIn, Indeed, Handshake, Glassdoor, Wellfound, ZipRecruiter). Nothing is fetched. The client shows the paste box and keeps the link.
+- Readers: Greenhouse, Lever, Ashby, Workday (`*.myworkdayjobs.com`, `*.myworkdaysite.com`) and SmartRecruiters through their public JSON endpoints; any other site through its schema.org `JobPosting` data, then page text.
+- `422 posting_unreadable`: the site couldn't be read, the page has almost no text (built by JavaScript), or the posting is gone. `retryable` is `true` only for timeouts and server errors.
+- `400 invalid_input`: not an http(s) link, or it points at a private address or a custom port.
+
+## 7. `POST /api/extract-text`
+
+Turns an uploaded resume into text for `parse-resume` (open question 4: a separate step). No model call; the file isn't stored.
+
+**Request** `multipart/form-data` with one field, `file`: PDF, DOCX or plain text, at most 5 MB. The type is detected from the file's bytes.
+
+**Response `200`** `{ "kind": "pdf | docx | txt", "text": "...", "pages": 1, "truncated": false }` (`pages` only for PDF). Show `text` to the user to check before parsing.
+
+- `415 unsupported_file`: any other type (images, .doc, …).
+- `422 file_unreadable`: broken or password-protected file, a PDF over 20 pages, or no text found (a scanned PDF). The message suggests pasting instead.
+- `413 invalid_input`: over 5 MB.
+
+## 8. Accounts and saved data
+
+Decision (open question 5): **accounts with PostgreSQL.** The AI endpoints stay stateless (the client still sends `facts` and `doc` on each call), so the app also works signed out, with data kept in the tab.
+
+**Auth.** Email and password (at least 8 characters). A session is an httpOnly, `SameSite=Lax` cookie scoped to `/api`, valid 30 days; the server stores only a hash of it, and passwords are hashed with scrypt. Sign-up, sign-in and account deletion share a limit of 20 tries per 15 minutes per IP.
+
+| Route | Body | Response |
+|---|---|---|
+| `POST /api/auth/signup` | `{ email, password }` | `201 { user: { id, email } }` + cookie. `409 email_taken`; `400 invalid_input` with a message to show ("Use at least 8 characters.") |
+| `POST /api/auth/login` | `{ email, password }` | `200 { user }` + cookie. `401 invalid_credentials` (same for an unknown email) |
+| `POST /api/auth/logout` | | `204`, cookie cleared |
+| `GET /api/auth/me` | | `200 { user }`, or `401 not_signed_in` |
+
+**Saved data** (signed in; `401 not_signed_in` otherwise). Item kinds and their types from `shared/types.ts`: `facts` (`Fact`), `versions` (`Version`), `applications` (`Application`), `learning` (`LearningItem`), and `session` (`Session`, one item with id `current`; it may carry the `analysis` result so a reload doesn't analyze again).
+
+| Route | Body | Response |
+|---|---|---|
+| `GET /api/me/data` | | `200 { facts, versions, applications, learning, session }`, items in the order first saved |
+| `PUT /api/me/{kind}/{id}` | the item (its `id` must match the URL) | `200` the item. Create or update |
+| `DELETE /api/me/{kind}/{id}` | | `204` (also when it didn't exist) |
+| `PUT /api/me/data` | everything, same shape as `GET` | `200` everything. Replaces all saved data in one transaction (import a backup, or the first save after signing up); nothing changes if it fails |
+| `GET /api/me/export` | | the same JSON plus `exportedAt`, as a file download |
+| `DELETE /api/me` | `{ password }` | `204`. Deletes the account, its sessions and all items. `401 invalid_credentials` for a wrong password |
+
+Every item is validated against its type; a saved tailored version comes back exactly as sent (`changedBy`, `original` included). At most 2,000 items per user. Server without a database: `503 storage_unavailable`.
+
 ## Test fixtures
 
 The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen Labs posting) is the golden test for endpoint 2. After the real server runs on it, these must hold:
@@ -295,8 +389,8 @@ The scripted scenario in `client/src/data/demo.ts` (Jordan Lee resume and Lumen 
 
 ## Open questions for the team
 
-1. Backend language and where the routes live (README suggests Node.js + Express). `ai/` is TypeScript and can be imported directly from a Node backend; another language would need it behind a small service.
-2. Which model and provider. Decided so far: the provider is a server setting (`LLM_PROVIDER` = `anthropic` or `gemini`), cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: which provider the team uses for the demo, and who pays.
+1. Backend language and where the routes live. **Built: Node.js + Express in `server/`**, importing `ai/` directly.
+2. Which model and provider. **Decided: Gemini** (`LLM_PROVIDER=gemini`, now the default). Cheap extraction uses a "fast" model and `analyze-posting` and `chat` a "smart" one; the key stays in a server environment variable and never in `client/`. Still open: who pays, and whether user tests need a paid key (check Google's current terms on using free-tier requests to improve its products).
 3. Does the client or the server own `requirements` after analysis (needed for `requirementUpdate` in `/api/chat`)?
-4. PDF/DOCX to text: part of endpoint 1 or a separate upload step?
-5. Persistence: until the database exists, the client keeps everything in memory and re-sends `facts` and `doc` on each call.
+4. PDF/DOCX to text: part of endpoint 1 or a separate upload step? **Built as a separate step**: endpoint 7, `POST /api/extract-text`.
+5. Persistence: **decided and built**: accounts with PostgreSQL, endpoint group 8. The AI endpoints stay stateless, so the client re-sends `facts` and `doc` on each call either way.

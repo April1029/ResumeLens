@@ -31,7 +31,7 @@ npm run golden:live             # real model on Jordan Lee + Lumen Labs, checks 
 ```
 
 ## Notes
-- Types are imported from `../client/src/types` for now. Move to a shared folder once the team agrees.
+- Types are imported from `../shared/types.ts`, which `client/src/types.ts` re-exports.
 - `detail` suggestions need a `claimCheck` unless they carry a `flag` or a `[placeholder]` (same rule as `SuggestionCard`). The contract text says "required when detail"; update it to match.
 - Derived numbers: "3 other students" supports "team of 4".
 - Live model calls and the Gemini JSON-schema path are written but not yet run (no key available when this was built).
