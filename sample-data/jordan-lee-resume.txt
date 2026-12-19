@@ -1,0 +1,46 @@
+Jordan Lee
+jordan.lee@example.edu | github.com/jordanlee-dev | (555) 010-2233
+
+EDUCATION
+B.S. Computer Science, State University | Expected May 2028
+- GPA 3.7. Coursework: Data Structures, Operating Systems, Databases, Software Engineering
+- Dean's List, Fall 2024 and Spring 2025
+
+EXPERIENCE
+Teaching Assistant, CS 101, State University | Jan 2026 – Present
+- Helped students in office hours
+- Graded weekly programming assignments in Python
+- Wrote a short guide to setting up the course development environment
+- Held a weekly review session before each exam
+IT Help Desk Assistant, University Library | Sep 2024 – Dec 2025
+- Answered walk-in and email questions about campus accounts and printing
+- Reset passwords and set up lab computers for new semesters
+- Logged recurring issues in a shared spreadsheet for the library IT lead
+
+PROJECTS
+ClubHub (Flask, PostgreSQL, Docker) | Fall 2025
+- Made a web app for campus club events using Flask
+- Worked with 3 other students on group project
+- Wrote unit tests for the backend
+- Set up GitHub Actions workflow to run tests on every push
+- Packaged the app with Docker for easy setup
+Pathfinder Visualizer (JavaScript) | Spring 2025
+- Built an interactive visualizer for BFS, DFS and A* search on a grid
+- Added adjustable animation speed and wall drawing
+- Deployed on GitHub Pages
+Campus Bus Tracker (Python) | Summer 2025
+- Pulled the city transit feed and texted riders when their bus was five minutes away
+- Cached feed responses to stay under the API's rate limit
+Personal Finance Tracker (Java) | Fall 2024
+- Wrote a command-line app that categorizes bank CSV exports
+- Stored categories in SQLite and added monthly summary reports
+
+ACTIVITIES
+- Organized the CS department's game night for 80 students
+- Member, Hackathon Club; competed in two campus hackathons
+- Volunteer tutor, public library summer reading program
+- Captain, intramural soccer team
+
+SKILLS
+- Languages: Java, JavaScript, Python, SQL
+- Tools: Git, GitHub Actions, Docker, PostgreSQL, Linux
