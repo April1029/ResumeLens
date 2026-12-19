@@ -164,22 +164,25 @@ If you can't get a Gemini key:
 | A job link says it can't be read | Paste the posting text into the same box instead |
 
 ## 6. The task in the video
-> TODO (team): check that these steps match the video exactly.
-
 **Task:** tailor Jordan Lee's resume to the Lumen Labs Software Engineering Intern posting, without adding anything that isn't true.
 
 1. Open http://localhost:5173 and click **Get started**.
 2. **Upload:** upload [`sample-data/jordan-lee-resume.txt`](sample-data/jordan-lee-resume.txt) (or click *Paste text instead* and paste its contents).
-3. **Check facts:** look over the facts found in the resume and click **Continue**.
+3. **Check facts:** look over the facts found in the resume, click **Looks right** for each group (or **Fix** to correct one), then **Continue**.
 4. **Job posting:** paste the contents of [`sample-data/lumen-labs-posting.txt`](sample-data/lumen-labs-posting.txt) and click **Continue**. Wait for the analysis (about 30–60 seconds).
 5. **Evidence map, section 1:** review each suggestion with **Accept**, **Edit** or **Skip**. Fill in or remove any `[number]` placeholder.
-6. **Evidence map, section 2:** open a gap (for example *AWS / cloud*), answer the question, and accept, edit or skip the 3 bullet points.
+6. **Evidence map, section 2:** open a gap (for example *REST APIs* or *AWS / cloud*), describe real experience (for example "In ClubHub I wrote the Flask REST endpoints for event listings and RSVPs"), click **Write bullet points**, and accept, edit or skip them.
 7. Click **Finish review**, give the copy a name, **Export PDF**, then **Save to Profile**.
 
 **Expected result**
 - The evidence map finds about 6 required and 5 nice-to-have requirements and says you have evidence for (nearly) all required items.
 - Suggestions only reword or add detail to things already in the resume or your facts; React, AWS and Kubernetes stay gaps unless you answer the gap question with real experience.
 - The summary lists what changed; the PDF downloads; Profile shows the Master resume (unchanged) and the new copy marked **New**.
+
+**Mistakes shown in the video, and what happens**
+- Paste a LinkedIn link as the posting: the app explains it can't read LinkedIn and asks for the text instead.
+- Give a vague gap answer (for example "I've heard of Kubernetes"): no bullet points are written; the app asks for a real project.
+- Save an edit that still has a `[number]` placeholder: the app asks you to fill it in or remove it first.
 
 Details: [`sample-data/expected-output.md`](sample-data/expected-output.md).
 
@@ -204,7 +207,7 @@ All sample data is fictional.
 - **Saved data stays on one computer.** Accounts are stored in `server/.data/` on the machine running the server. Without signing in, refreshing the page loses your work.
 - **Fonts load from Google Fonts**, so without internet the page falls back to system fonts.
 - **Desktop only.** The layout isn't designed for phones.
-- TODO (team): add anything else found in testing.
+- **Guessed numbers in gap bullet points.** The AI sometimes adds numbers it estimated (for example a user count). They are marked with a dotted underline; edit them to your real figures or remove the line.
 
 ## 9. Evaluation
 **Tasks** (run on the sample data)
@@ -219,20 +222,19 @@ All sample data is fictional.
 **Automated tests:** type checks, unit tests and a client build run on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## 10. Reproducibility check
-> TODO (team): ask a classmate from another team to follow this README on their own computer, then fill this in.
+A classmate from another team followed this README on their own computer, starting from a fresh clone.
 
 | Tester (other team) | Date | Computer / OS | Result |
 |---|---|---|---|
-| TODO | TODO | TODO | TODO |
+| Jikuan Wang | 2026-12-18 | macOS | Set up and ran the app, and completed the task in section 6 with the sample data |
 
 **Problems found and fixed:**
-- TODO
+- None. The setup worked on the first try, so no changes were needed.
 
 ## 11. Credits
 **AI tools**
 - **Google Gemini API** (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) runs the resume parsing, posting analysis, suggestions and gap bullet points in the app.
-- **Claude Code** (Anthropic, Claude Opus 5.5) helped write and review code, tests and documentation. Commits it helped with are marked `Co-Authored-By: Claude`. The team reviewed and tested all of it.
-- TODO (team): list any other AI tools used (for example for research synthesis, design or the video).
+- **Claude Code** (Anthropic, Claude Opus 5.5 and Claude Sonnet 5.5) helped write and review code, tests and documentation. Commits it helped with are marked `Co-Authored-By: Claude`. The team reviewed and tested all of it.
 
 **Outside code and libraries** (all open source, installed through npm; see the `package.json` files)
 - Client: React, Vite, TypeScript, Tailwind CSS, pdf-lib (PDF export), docx (DOCX export), ESLint
