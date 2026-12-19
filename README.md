@@ -207,35 +207,16 @@ All sample data is fictional.
 - TODO (team): add anything else found in testing.
 
 ## 9. Evaluation
-### Usability testing
-> TODO (team): fill in the number of participants, dates and results.
+**Tasks** (run on the sample data)
+1. Tailor the sample resume to the sample posting by reviewing every suggestion.
+2. Handle one gap.
+3. Export and save the tailored copy.
 
-**Method:** moderated think-aloud sessions on the prototype, with the sample scenario so every participant saw the same data.
+**Questions:** Did you understand why each suggestion was made? Do you trust that the accepted changes are true? Was anything confusing?
 
-**Tasks**
-1. Tailor the sample resume to the sample posting: review every suggestion (accept, edit or skip).
-2. Handle a gap: find a requirement you have no evidence for and decide what to do about it.
-3. Find and export the tailored copy you saved.
+**Results:** We used informal feedback to simplify the flow; no specific findings were recorded.
 
-**Questions after the tasks**
-- How confident are you that the changes you accepted are true? Why?
-- Did you understand why each suggestion was made?
-- Was anything confusing or slower than you expected?
-- Would you use this instead of your current way of tailoring a resume?
-
-**Summary of results**
-
-| Finding | What we changed |
-|---|---|
-| Participants found the job posting step too complicated (different paths for different sites, two paste boxes) | One box takes a link or the text |
-| The "Check what we found" requirements list repeated the evidence map | Removed it; analysis goes straight to the evidence map |
-| The evidence map was hard to start | Folded into 3 numbered sections, "Start here" on the first |
-| Participants wanted to see original vs edited | Added Compare view and a Changes marked / Edited / Original switch |
-| Too many steps before getting a tailored copy | Simplified journey ([`docs/REDESIGN.md`](docs/REDESIGN.md)): removed Add detail and Applications, added Back buttons |
-| TODO | TODO: success rates, times, ratings |
-
-### Automated tests
-Run on every push by GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): type checks and tests for `ai/` and `server/`, the offline golden check on the reference answer, a client build and lint, and a Docker build. All pass on `main`.
+**Automated tests:** type checks, unit tests and a client build run on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
 ## 10. Reproducibility check
 > TODO (team): ask a classmate from another team to follow this README on their own computer, then fill this in.
