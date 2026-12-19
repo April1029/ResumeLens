@@ -1,0 +1,18 @@
+Lumen Labs — Software Engineering Intern, Summer 2027
+
+We're looking for an intern to join our platform team and help build the APIs behind our scheduling product.
+
+Required
+- Proficiency in Python or Java
+- Experience building REST APIs
+- Working knowledge of SQL and relational databases
+- Experience writing automated tests
+- Comfortable with Git and code review through merge requests (we use GitLab)
+- Able to explain technical ideas clearly to teammates
+
+Nice to have
+- Docker or other container tools
+- CI/CD experience (we use GitLab CI)
+- Frontend experience with React
+- Exposure to AWS or another cloud provider
+- Familiarity with Kubernetes
